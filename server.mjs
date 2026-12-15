@@ -6,25 +6,24 @@ import { buildProjectAstGraph } from './services/ast/ast-graph-builder.mjs';
 import { SastScannerService } from './services/security/sast-scanner.mjs';
 import { SnapshotBranchService } from './services/sandbox/snapshot-branch-service.mjs';
 import { CreditLedgerService } from './services/governance/credit-ledger-service.mjs';
+import { config } from './src/app/config.mjs';
+import { validateWorkspaceFiles } from './src/shared/validation/input.mjs';
 
-const PORT = Number(process.env.PORT ?? 3000);
-const SESSION_SECRET = process.env.SESSION_SECRET ?? 'dev-session-secret-2026';
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map((v) => v.trim()).filter(Boolean);
-if (process.env.NODE_ENV === 'production' && (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32)) {
-  throw new Error('En producción SESSION_SECRET debe existir y tener al menos 32 caracteres.');
-}
+const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
 
 export function createFullPlatformServer({
   authTeamService = new AuthTeamService({ sessionSecret: SESSION_SECRET }),
   sastScanner = new SastScannerService(),
   snapshotService = new SnapshotBranchService(),
   creditLedger = new CreditLedgerService(),
+  sessionSecret = SESSION_SECRET,
+  allowedOrigins = ALLOWED_ORIGINS,
 } = {}) {
   const proposalsStore = new Map();
 
   function sendJson(res, statusCode, data, req = null) {
     const origin = req?.headers?.origin;
-    const corsOrigin = origin && ALLOWED_ORIGINS.includes(origin) ? origin : null;
+    const corsOrigin = origin && allowedOrigins.includes(origin) ? origin : null;
     const headers = {
       'Content-Type': 'application/json; charset=utf-8',
       'Vary': 'Origin',
@@ -106,7 +105,7 @@ export function createFullPlatformServer({
       // 2. Guarda de Sesión y Aislamiento Multi-Tenant
       const authHeader = req.headers.authorization ?? '';
       const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
-      const claims = token ? verifySessionToken(token, SESSION_SECRET) : null;
+      const claims = token ? verifySessionToken(token, sessionSecret) : null;
       if (token && !claims) {
         return sendJson(res, 401, {
           error: activeLang === 'en' ? 'Invalid or expired session token' : 'Token de sesión inválido o expirado',
@@ -133,7 +132,7 @@ export function createFullPlatformServer({
         if (!['owner', 'admin', 'developer'].includes(orgRole)) {
           return sendJson(res, 403, { error: activeLang === 'en' ? 'Insufficient role for code analysis' : 'Rol insuficiente para analizar código' }, req);
         }
-        const files = Array.isArray(body.files) ? body.files : [];
+        const files = validateWorkspaceFiles(body.files ?? []);
         const projectId = body.projectId ?? crypto.randomUUID();
         const astGraph = buildProjectAstGraph(files);
         const sastReport = sastScanner.scanFiles(files, activeLang);

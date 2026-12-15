@@ -43,6 +43,7 @@ Prototipo funcional de una plataforma de ingeniería asistida por IA. Incluye AP
 ```bash
 npm install
 npm test
+npm run check
 npm start
 ```
 
@@ -66,6 +67,25 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `POST /api/projects/:id/rollback` (autenticado y rol permitido)
 - `GET|POST /api/projects/:id/members`
 - `GET /api/credits` (autenticado)
+
+## Estructura modular
+
+- `src/app/`: configuración y composición de la aplicación.
+- `src/modules/identity/`: identidad, autenticación y roles.
+- `src/modules/workspace-analysis/`: análisis del workspace y grafo de dependencias.
+- `src/modules/security-gates/`: escaneo SAST y reglas de aprobación.
+- `src/modules/sandbox/`: snapshots y rollback.
+- `src/modules/governance/`: créditos y controles de gobernanza.
+- `src/shared/`: errores HTTP, validación y políticas de seguridad reutilizables.
+- `test/unit/`, `test/integration/`, `test/contract/`: pruebas separadas por responsabilidad.
+- `spec/openapi.yaml`: contrato HTTP mínimo.
+- `.github/workflows/ci.yml`: instalación, pruebas y validación automática en GitHub Actions.
+
+Para verificar que una instancia ya iniciada responde correctamente:
+
+```bash
+HEALTHCHECK_URL=http://127.0.0.1:3000 npm run healthcheck
+```
 
 ## Límites y próximos pasos obligatorios
 

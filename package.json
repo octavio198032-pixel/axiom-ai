@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test $(find test -type f -name '*.test.mjs' -print)",
+    "check": "node --check server.mjs && node --check src/app/index.mjs && node --check scripts/healthcheck.mjs",
+    "healthcheck": "node scripts/healthcheck.mjs"
   },
   "dependencies": {
     "pg": "^8.13.0",

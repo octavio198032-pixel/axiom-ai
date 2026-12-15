@@ -1,0 +1,40 @@
+openapi: 3.0.3
+info:
+  title: AXIOM AI API
+  version: 1.0.0
+servers:
+  - url: http://localhost:3000
+paths:
+  /health:
+    get:
+      summary: Estado del servicio
+      responses:
+        '200':
+          description: Servicio operativo
+  /api/auth/register:
+    post:
+      summary: Registrar usuario
+      responses:
+        '201':
+          description: Sesión creada
+  /api/auth/login:
+    post:
+      summary: Iniciar sesión
+      responses:
+        '200':
+          description: Sesión creada
+  /api/workspace/analyze:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Analizar archivos del workspace
+      responses:
+        '200':
+          description: Análisis generado
+        '401':
+          description: Autenticación requerida
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer

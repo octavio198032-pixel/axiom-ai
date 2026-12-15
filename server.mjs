@@ -44,10 +44,12 @@ export function createFullPlatformServer({
       let received = 0;
       let tooLarge = false;
       req.on('data', (chunk) => {
+        if (tooLarge) return;
         received += chunk.length;
         if (received > 5 * 1024 * 1024) {
           tooLarge = true;
           reject(Object.assign(new Error('Payload demasiado grande'), { statusCode: 413 }));
+          req.destroy();
           return;
         }
         body += chunk.toString('utf8');
@@ -86,7 +88,8 @@ export function createFullPlatformServer({
           email: body.email,
           password: body.password,
           displayName: body.displayName,
-          orgId: body.orgId ?? crypto.randomUUID(),
+          // El registro público no puede escoger una organización existente.
+          orgId: crypto.randomUUID(),
           preferredLang: activeLang,
           lang: activeLang,
         });
@@ -178,19 +181,35 @@ export function createFullPlatformServer({
       // 4. Compuerta de Aprobación de Propuesta
       const approveMatch = path.match(/^\/api\/proposals\/([^/]+)\/approve$/);
       if (method === 'POST' && approveMatch) {
-        if (!['owner', 'admin', 'developer'].includes(orgRole)) {
+        if (!['owner', 'admin'].includes(orgRole)) {
           return sendJson(res, 403, { error: activeLang === 'en' ? 'Insufficient role to approve proposals' : 'Rol insuficiente para aprobar propuestas' }, req);
         }
         const proposal = proposalsStore.get(approveMatch[1]);
         if (!proposal || proposal.orgId !== orgId) {
           return sendJson(res, 404, { error: 'Propuesta no encontrada' }, req);
         }
-        if (!proposal.sastReport.passed && !body.overrideSecurity) {
+        if (!proposal.sastReport.passed) {
           return sendJson(res, 409, {
             status: 'blocked_security',
             error: activeLang === 'en'
               ? 'Blocked by Security Gate: fix SAST findings before applying.'
               : 'Bloqueado por Compuerta de Seguridad: corrige los hallazgos SAST antes de aplicar.',
+          }, req);
+        }
+        if (!proposal.rlsVerified) {
+          return sendJson(res, 409, {
+            status: 'blocked_rls',
+            error: activeLang === 'en'
+              ? 'Blocked: RLS verification is required before approval.'
+              : 'Bloqueado: se requiere verificar RLS antes de aprobar.',
+          }, req);
+        }
+        if (!proposal.smokePassed) {
+          return sendJson(res, 409, {
+            status: 'blocked_smoke',
+            error: activeLang === 'en'
+              ? 'Blocked: smoke tests must pass before approval.'
+              : 'Bloqueado: las pruebas smoke deben aprobarse antes de continuar.',
           }, req);
         }
         proposal.status = 'approved';

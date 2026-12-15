@@ -217,7 +217,9 @@ export class AuthTeamService {
         throw err;
       }
 
-      const activeOrgId = orgId ?? user.orgId;
+      // El modo en memoria solo conoce la pertenencia almacenada del usuario.
+      // Nunca confiar en un orgId enviado por el cliente para cambiar de tenant.
+      const activeOrgId = user.orgId;
       const token = signSessionToken(
         {
           userId: user.id,

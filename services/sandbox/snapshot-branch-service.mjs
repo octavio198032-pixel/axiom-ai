@@ -49,8 +49,12 @@ export class SnapshotBranchService {
 
   rollbackToSnapshot({ projectId, targetSnapshotId }) {
     const list = this.seedInitialBranch(projectId);
-    const target = list.find((s) => s.id === targetSnapshotId) ?? list[0];
-    if (!target) throw new Error('Snapshot no encontrado');
+    const target = list.find((s) => s.id === targetSnapshotId);
+    if (!target) {
+      const error = new Error('Snapshot no encontrado');
+      error.statusCode = 404;
+      throw error;
+    }
     for (const snap of list) {
       if (snap.id !== target.id && snap.createdAt >= target.createdAt) {
         snap.status = 'reverted';

@@ -1,14 +1,14 @@
 // services/security/sast-scanner.mjs
 const SECRET_PATTERNS = [
-  { name: 'STRIPE_LIVE_KEY', regex: /\\bsk_live_[0-9a-zA-Z]{16,}\\b/g },
-  { name: 'AWS_ACCESS_KEY', regex: /\\bAKIA[0-9A-Z]{16}\\b/g },
-  { name: 'GITHUB_TOKEN', regex: /\\bgh[pousr]_[A-Za-z0-9]{30,}\\b/g },
+  { name: 'STRIPE_LIVE_KEY', regex: /\bsk_live_[0-9a-zA-Z]{16,}\b/g },
+  { name: 'AWS_ACCESS_KEY', regex: /\bAKIA[0-9A-Z]{16}\b/g },
+  { name: 'GITHUB_TOKEN', regex: /\bgh[pousr]_[A-Za-z0-9]{30,}\b/g },
   { name: 'PRIVATE_KEY', regex: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g },
-  { name: 'GENERIC_SECRET', regex: /(?:api[_-]?key|secret|password|access[_-]?token)\\s*[:=]\\s*['\"][^'\"\\s]{10,}['\"]/gi },
+  { name: 'GENERIC_SECRET', regex: /(?:api[_-]?key|secret|password|access[_-]?token)\s*[:=]\s*['"][^'"\s]{10,}['"]/gi },
 ];
 
 function isUnsafePath(path = '') {
-  const normalized = String(path).replace(/\\\\/g, '/');
+  const normalized = String(path).replace(/\\/g, '/');
   return normalized.startsWith('/') || normalized.split('/').some((part) => part === '..') || /^[A-Za-z]:/.test(normalized);
 }
 
@@ -49,7 +49,7 @@ export class SastScannerService {
           findings.push({
             severity: 'critical', rule: pattern.name, file: filePath,
             plainSummary: isEn
-              ? `Potential exposed credential (\${pattern.name}) detected. Rotate it and use a secret manager.`
+              ? `Potential exposed credential (${pattern.name}) detected. Rotate it and use a secret manager.`
               : `Posible credencial expuesta (\${pattern.name}). Rótala y utiliza un gestor de secretos.`,
           });
         }

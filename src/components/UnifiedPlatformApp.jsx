@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AIUsagePanel } from './AIUsagePanel.jsx';
 import { AgentWorkflowPanel } from './AgentWorkflowPanel.jsx';
 
@@ -7,14 +7,14 @@ const COPY = {
     loginEyebrow: 'AXIOM CONTROL PLANE', loginTitle: 'Tu ingeniería, bajo control.', loginText: 'Un espacio operativo para crear, auditar y gobernar aplicaciones asistidas por IA.', signIn: 'Iniciar sesión', create: 'Crear organización', name: 'Nombre completo', email: 'Correo electrónico', password: 'Contraseña', enter: 'Entrar al workspace', register: 'Crear cuenta y entrar',
     overview: 'Resumen', workspace: 'Workspace', aiCenter: 'Centro AI', agentCenter: 'Agentes', team: 'Equipo', policies: 'Políticas', deployment: 'Despliegues', settings: 'Configuración', admin: 'Administración', user: 'Usuario', signOut: 'Cerrar sesión', live: 'Sistema operativo', org: 'Organización',
     welcomeAdmin: 'Buenos días, equipo.', welcomeUser: 'Tu workspace está listo.', adminSub: 'Supervisa el rendimiento de la organización y decide dónde invertir cada token.', userSub: 'Continúa desde tu última revisión y mantén cada cambio verificable.', totalTokens: 'Tokens consumidos', estimatedCost: 'Costo estimado', activeRuns: 'Operaciones activas', health: 'Salud del sistema', thisMonth: 'este periodo', open: 'Abrir', runAudit: 'Ejecutar auditoría', newProject: 'Nuevo proyecto', recent: 'Actividad reciente', noActivity: 'Todavía no hay actividad registrada.', members: 'Miembros', addMember: 'Agregar miembro', role: 'Rol', invite: 'Invitar', project: 'Proyecto', status: 'Estado', owner: 'Propietario', administrator: 'Administrador', developer: 'Desarrollador', viewer: 'Observador',
-    auditTitle: 'Auditoría de workspace', auditText: 'Pega un archivo o servicio para obtener un grafo de dependencias, hallazgos SAST y una propuesta segura.', auditPlaceholder: 'Pega aquí el código de tu servicio…', inspect: 'Analizar código', recentRuns: 'Tus ejecuciones recientes', noRuns: 'Ejecuta tu primera auditoría para verla aquí.',
+    auditTitle: 'Auditoría de workspace', auditText: 'Pega un archivo o servicio para obtener un grafo de dependencias, hallazgos SAST y una propuesta segura.', auditPlaceholder: 'Pega aquí el código de tu servicio…', inspect: 'Analizar código', uploadCode: 'Subir código', downloadCode: 'Descargar código', downloadReport: 'Descargar reporte', restoreExample: 'Restaurar ejemplo', recentRuns: 'Tus ejecuciones recientes', noRuns: 'Ejecuta tu primera auditoría para verla aquí.',
     governanceTitle: 'Gobernanza y políticas', governanceText: 'Las reglas de AXIOM protegen cambios sensibles antes de que lleguen a producción.', rls: 'Aislamiento organizacional', rlsText: 'RLS y autenticación activa', rollback: 'Rollback protegido', rollbackText: 'Snapshots disponibles', ci: 'CI/CD conectado', ciText: 'Pipeline configurado',
   },
   en: {
     loginEyebrow: 'AXIOM CONTROL PLANE', loginTitle: 'Your engineering, under control.', loginText: 'An operating space to build, audit and govern AI-assisted applications.', signIn: 'Sign in', create: 'Create organization', name: 'Full name', email: 'Email address', password: 'Password', enter: 'Enter workspace', register: 'Create account & enter',
     overview: 'Overview', workspace: 'Workspace', aiCenter: 'AI Center', agentCenter: 'Agents', team: 'Team', policies: 'Policies', deployment: 'Deployments', settings: 'Settings', admin: 'Administration', user: 'User', signOut: 'Sign out', live: 'System operational', org: 'Organization',
     welcomeAdmin: 'Good morning, team.', welcomeUser: 'Your workspace is ready.', adminSub: 'Monitor organization performance and decide where to invest every token.', userSub: 'Continue from your last review and keep every change verifiable.', totalTokens: 'Tokens consumed', estimatedCost: 'Estimated cost', activeRuns: 'Active runs', health: 'System health', thisMonth: 'this period', open: 'Open', runAudit: 'Run audit', newProject: 'New project', recent: 'Recent activity', noActivity: 'No activity recorded yet.', members: 'Members', addMember: 'Add member', role: 'Role', invite: 'Invite', project: 'Project', status: 'Status', owner: 'Owner', administrator: 'Administrator', developer: 'Developer', viewer: 'Viewer',
-    auditTitle: 'Workspace audit', auditText: 'Paste a file or service to get a dependency graph, SAST findings and a safe proposal.', auditPlaceholder: 'Paste your service code here…', inspect: 'Analyze code', recentRuns: 'Your recent runs', noRuns: 'Run your first audit to see it here.',
+    auditTitle: 'Workspace audit', auditText: 'Paste a file or service to get a dependency graph, SAST findings and a safe proposal.', auditPlaceholder: 'Paste your service code here…', inspect: 'Analyze code', uploadCode: 'Upload code', downloadCode: 'Download code', downloadReport: 'Download report', restoreExample: 'Restore example', recentRuns: 'Your recent runs', noRuns: 'Run your first audit to see it here.',
     governanceTitle: 'Governance & policies', governanceText: 'AXIOM rules protect sensitive changes before they reach production.', rls: 'Organization isolation', rlsText: 'RLS and authentication active', rollback: 'Protected rollback', rollbackText: 'Snapshots available', ci: 'CI/CD connected', ciText: 'Pipeline configured',
   },
 };
@@ -46,6 +46,8 @@ export function UnifiedPlatformApp({ apiBaseUrl = 'http://localhost:3000' }) {
   const [workspaceData, setWorkspaceData] = useState(null);
   const [workspaceAi, setWorkspaceAi] = useState(null);
   const [workspaceAiBusy, setWorkspaceAiBusy] = useState(false);
+  const [sourceFileName, setSourceFileName] = useState('src/service.mjs');
+  const sourceInputRef = useRef(null);
   const [members, setMembers] = useState([]);
   const [newMemberEmail, setNewMemberEmail] = useState('');
   const [newMemberRole, setNewMemberRole] = useState('developer');
@@ -72,6 +74,36 @@ export function UnifiedPlatformApp({ apiBaseUrl = 'http://localhost:3000' }) {
       if (!response.ok) throw new Error(data.error);
       setWorkspaceData(data); setActiveTab('workspace');
     } catch (error) { setErrorMsg(error.message); }
+  }
+
+  async function handleUploadCode(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      setSourceCode(await file.text());
+      setSourceFileName(file.name);
+      setWorkspaceData(null); setWorkspaceAi(null); setErrorMsg(null);
+    } catch (error) { setErrorMsg(error.message); }
+    event.target.value = '';
+  }
+
+  function downloadFile(filename, content, type = 'text/plain') {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const link = document.createElement('a');
+    link.href = url; link.download = filename; link.click(); URL.revokeObjectURL(url);
+  }
+
+  function handleDownloadCode() { downloadFile(sourceFileName || 'service.mjs', sourceCode, 'text/javascript'); }
+
+  function handleDownloadReport() {
+    if (!workspaceData) return;
+    downloadFile('axiom-workspace-report.json', JSON.stringify({ file: sourceFileName, analyzedAt: new Date().toISOString(), analysis: workspaceData }, null, 2), 'application/json');
+  }
+
+  function restoreExample() {
+    setSourceFileName('src/service.mjs');
+    setSourceCode("import { db } from './db.mjs';\n\nexport async function getOrders(orgId) {\n  return db.query('SELECT * FROM orders WHERE org_id = $1', [orgId]);\n}");
+    setWorkspaceData(null); setWorkspaceAi(null); setErrorMsg(null);
   }
 
   async function handleWorkspaceAssist(action) {
@@ -110,7 +142,7 @@ export function UnifiedPlatformApp({ apiBaseUrl = 'http://localhost:3000' }) {
       {activeTab === 'overview' && <Overview t={t} isAdmin={isAdmin} session={session} apiBaseUrl={apiBaseUrl} usageStyles={usageStyles} onOpen={(tab) => setActiveTab(tab)} workspaceData={workspaceData} />}
       {activeTab === 'ai' && <AIUsagePanel apiBaseUrl={apiBaseUrl} session={session} lang={lang} styles={usageStyles} />}
       {activeTab === 'agents' && <AgentWorkflowPanel apiBaseUrl={apiBaseUrl} session={session} lang={lang} />}
-      {activeTab === 'workspace' && <section className="view-stack"><PageHeading eyebrow="WORKSPACE / AUDIT" title={t.auditTitle} text={t.auditText} /><div className="workspace-grid"><div className="panel code-panel"><div className="panel-head"><div><span className="panel-kicker">SOURCE INSPECTOR</span><h3>service.mjs</h3></div><span className="status-pill neutral">UNSAVED</span></div><textarea value={sourceCode} onChange={(event) => setSourceCode(event.target.value)} placeholder={t.auditPlaceholder} /><div className="panel-foot"><span className="muted">AST · SAST · DEPENDENCIES</span><button className="primary-button small" onClick={handleAnalyze}>{t.inspect}<span>→</span></button></div>{workspaceData?.astGraph && <div className="result-strip"><strong>{workspaceData.astGraph.nodeCount} AST nodes</strong><span>·</span><span>{workspaceData.sast?.findings?.length || 0} findings</span></div>}<div className="workspace-ai"><div className="panel-head"><div><span className="panel-kicker">AI WORKSPACE COPILOT</span><h3>Conecta el Gateway al trabajo real</h3></div><span className="status-pill success">AUTO ROUTING</span></div><p className="muted">Cada acción envía el archivo y el contexto AST/SAST al modelo más adecuado según capacidad, complejidad y política de costo.</p><div className="ai-action-grid"><button className="ghost-button" disabled={workspaceAiBusy} onClick={() => handleWorkspaceAssist('explain_code')}>Explicar código</button><button className="ghost-button" disabled={workspaceAiBusy} onClick={() => handleWorkspaceAssist('review_security')}>Revisar seguridad</button><button className="ghost-button" disabled={workspaceAiBusy} onClick={() => handleWorkspaceAssist('suggest_fix')}>Proponer corrección</button><button className="ghost-button" disabled={workspaceAiBusy} onClick={() => handleWorkspaceAssist('summarize_risk')}>Resumir riesgo</button><button className="ghost-button" disabled={workspaceAiBusy} onClick={() => handleWorkspaceAssist('ask_file')}>Preguntar al archivo</button></div>{workspaceAi && <div className="ai-response"><div className="ai-response-meta"><span>{workspaceAi.routing?.fallbackUsed ? 'Fallback activado' : 'Routing automático'}</span><strong>{workspaceAi.provider} · {workspaceAi.model}</strong><span>{formatNumber((workspaceAi.usage?.inputTokens || 0) + (workspaceAi.usage?.outputTokens || 0))} tokens · {formatUsd(workspaceAi.usage?.estimatedCostUsd)}</span></div><p>{workspaceAi.text}</p></div>}</div></div><div className="panel side-info"><span className="panel-kicker">CONTROL LAYER</span><h3>{t.governanceTitle}</h3><p>{t.governanceText}</p><div className="check-list"><Check label={t.rls} text={t.rlsText} /><Check label={t.rollback} text={t.rollbackText} /><Check label={t.ci} text={t.ciText} /></div></div></div></section>}
+      {activeTab === 'workspace' && <section className="view-stack"><PageHeading eyebrow="WORKSPACE / AUDIT" title={t.auditTitle} text={t.auditText} /><div className="workspace-grid"><div className="panel code-panel"><div className="panel-head"><div><span className="panel-kicker">SOURCE INSPECTOR</span><h3>service.mjs</h3></div><span className="status-pill neutral">UNSAVED</span></div><input ref={sourceInputRef} className="visually-hidden" type="file" accept=".js,.jsx,.mjs,.ts,.tsx,.json,.css,.html,.md,.txt" onChange={handleUploadCode} /><div className="code-actions"><button className="ghost-button small" onClick={() => sourceInputRef.current?.click()}>{t.uploadCode}<span>↑</span></button><button className="ghost-button small" onClick={handleDownloadCode}>{t.downloadCode}<span>↓</span></button><button className="ghost-button small" disabled={!workspaceData} onClick={handleDownloadReport}>{t.downloadReport}<span>↗</span></button><button className="text-button small" onClick={restoreExample}>{t.restoreExample}</button></div><textarea value={sourceCode} onChange={(event) => setSourceCode(event.target.value)} placeholder={t.auditPlaceholder} /><div className="panel-foot"><span className="muted">AST · SAST · DEPENDENCIES</span><button className="primary-button small" onClick={handleAnalyze}>{t.inspect}<span>→</span></button></div>{workspaceData?.astGraph && <div className="result-strip"><strong>{workspaceData.astGraph.nodeCount} AST nodes</strong><span>·</span><span>{workspaceData.sast?.findings?.length || 0} findings</span></div>}<div className="workspace-ai"><div className="panel-head"><div><span className="panel-kicker">AI WORKSPACE COPILOT</span><h3>Conecta el Gateway al trabajo real</h3></div><span className="status-pill success">AUTO ROUTING</span></div><p className="muted">Cada acción envía el archivo y el contexto AST/SAST al modelo más adecuado según capacidad, complejidad y política de costo.</p><div className="ai-action-grid"><button className="ghost-button" disabled={workspaceAiBusy} onClick={() => handleWorkspaceAssist('explain_code')}>Explicar código</button><button className="ghost-button" disabled={workspaceAiBusy} onClick={() => handleWorkspaceAssist('review_security')}>Revisar seguridad</button><button className="ghost-button" disabled={workspaceAiBusy} onClick={() => handleWorkspaceAssist('suggest_fix')}>Proponer corrección</button><button className="ghost-button" disabled={workspaceAiBusy} onClick={() => handleWorkspaceAssist('summarize_risk')}>Resumir riesgo</button><button className="ghost-button" disabled={workspaceAiBusy} onClick={() => handleWorkspaceAssist('ask_file')}>Preguntar al archivo</button></div>{workspaceAi && <div className="ai-response"><div className="ai-response-meta"><span>{workspaceAi.routing?.fallbackUsed ? 'Fallback activado' : 'Routing automático'}</span><strong>{workspaceAi.provider} · {workspaceAi.model}</strong><span>{formatNumber((workspaceAi.usage?.inputTokens || 0) + (workspaceAi.usage?.outputTokens || 0))} tokens · {formatUsd(workspaceAi.usage?.estimatedCostUsd)}</span></div><p>{workspaceAi.text}</p></div>}</div></div><div className="panel side-info"><span className="panel-kicker">CONTROL LAYER</span><h3>{t.governanceTitle}</h3><p>{t.governanceText}</p><div className="check-list"><Check label={t.rls} text={t.rlsText} /><Check label={t.rollback} text={t.rollbackText} /><Check label={t.ci} text={t.ciText} /></div></div></div></section>}
       {activeTab === 'team' && <TeamView t={t} members={members} onSubmit={handleAddMember} email={newMemberEmail} setEmail={setNewMemberEmail} role={newMemberRole} setRole={setNewMemberRole} />}
       {activeTab === 'projects' && <ProjectsView t={t} apiBaseUrl={apiBaseUrl} session={session} />}
       {activeTab === 'notifications' && <NotificationsView t={t} apiBaseUrl={apiBaseUrl} session={session} />}

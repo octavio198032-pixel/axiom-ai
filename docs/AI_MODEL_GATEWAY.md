@@ -211,6 +211,22 @@ Conectar el gateway con workspace, compuertas de seguridad, sandbox y gobernanza
 
 La regla de producto es: **el usuario solicita una tarea de ingeniería; AXIOM decide el modelo permitido que mejor la resuelve dentro de la política, el riesgo y el presupuesto**.
 
+## Administrador Automático de IA
+
+`AIAdministrator` administra el inventario de proveedores conectados sin acoplar la plataforma a un proveedor concreto. Puede:
+
+- descubrir los modelos registrados y sus capacidades;
+- ejecutar health checks bajo demanda;
+- registrar éxito, fallos, latencia y costo promedio por modelo;
+- calcular una tasa de éxito y priorizar candidatos saludables;
+- recomendar un modelo según complejidad, capacidades y presupuesto;
+- entregar alternativas para fallback;
+- incorporar nuevos adaptadores sin modificar el dominio del Gateway.
+
+El inventario administrativo se consulta mediante `GET /api/ai/admin/models` para roles `owner` y `admin`. El modo normal no realiza llamadas externas; para solicitar health checks explícitos se usa `GET /api/ai/admin/models?probe=true`. Las credenciales nunca forman parte de la respuesta. En CI, los proveedores se reemplazan por adaptadores mockeados.
+
+Las métricas no sustituyen las políticas: un proveedor rápido pero caro, sin capacidad requerida, no saludable o fuera del presupuesto queda excluido. Un fallback solo se permite si el error es transitorio y la política de la operación lo permite.
+
 ## Referencias de integración
 
 - [Anthropic Messages API](https://docs.anthropic.com/en/api/messages)

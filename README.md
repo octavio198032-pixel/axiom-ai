@@ -93,6 +93,7 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `POST /api/ai/operations` (autenticado y rol permitido)
 - `GET /api/ai/operations/:id` (autenticado y aislado por organización)
 - `GET /api/ai/usage` (consumo agregado por organización: tokens, costo, proveedores y fallbacks)
+- `GET /api/ai/admin/models` (inventario AI para owner/admin; admite `?probe=true` para health checks explícitos)
 - `GET|PUT /api/ai/budget` (presupuesto, límites, proveedores permitidos y umbral de aprobación)
 - `GET|POST /api/projects` (proyectos organizacionales con riesgo, hallazgos y pipeline)
 - `GET /api/notifications` y `POST /api/notifications/read-all` (alertas operativas)
@@ -122,6 +123,7 @@ El dashboard también incluye vistas de proyectos, alertas, onboarding y presupu
 - `index.html`, `src/main.jsx` y `vite.config.js`: entrada y pipeline de build del frontend React.
 - `docs/AI_MODEL_GATEWAY.md`: arquitectura para seleccionar Claude, GPT, Gemini y futuros proveedores automáticamente.
 - `src/modules/ai-orchestration/domain/gateway-role-profiles.mjs`: perfil inicial por roles, fallbacks y conectores planificados del Gateway.
+- `src/modules/ai-orchestration/application/ai-administrator.mjs`: administrador automático de salud, latencia, costo, métricas y selección de modelos.
 
 ## Persistencia PostgreSQL
 

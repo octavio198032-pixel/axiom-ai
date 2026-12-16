@@ -12,7 +12,7 @@ import { CreditLedgerService } from './services/governance/credit-ledger-service
 import { config } from './src/app/config.mjs';
 import { validateWorkspaceFiles } from './src/shared/validation/input.mjs';
 import { RateLimiter } from './src/shared/security/rate-limiter.mjs';
-import { createAIOrchestrator } from './src/modules/ai-orchestration/index.mjs';
+import { AIAdministrator, createAIOrchestrator } from './src/modules/ai-orchestration/index.mjs';
 import { AgentOrchestrator } from './src/modules/agent-orchestration/index.mjs';
 
 const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
@@ -50,6 +50,7 @@ export function createFullPlatformServer({
   allowedOrigins = ALLOWED_ORIGINS,
   authRateLimiter = new RateLimiter({ limit: 20, windowMs: 60_000 }),
   aiOrchestrator = createAIOrchestrator(),
+  aiAdministrator = null,
   agentOrchestrator = null,
 } = {}) {
   const proposalsStore = new Map();
@@ -59,6 +60,7 @@ export function createFullPlatformServer({
   const notificationsStore = new Map();
   const auditLogStore = new Map();
   const agentWorkflowsStore = new Map();
+  const effectiveAIAdministrator = aiAdministrator ?? new AIAdministrator({ providers: aiOrchestrator.providers, catalog: aiOrchestrator.catalog });
   const effectiveAgentOrchestrator = agentOrchestrator ?? new AgentOrchestrator({
     executor: async ({ workflow, task, agent }) => {
       const result = await aiOrchestrator.execute({
@@ -239,6 +241,12 @@ export function createFullPlatformServer({
       const orgId = claims.orgId;
       const userId = claims.userId;
       const orgRole = claims.orgRole;
+
+      if (method === 'GET' && path === '/api/ai/admin/models') {
+        if (!['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Se requiere rol owner o admin para consultar el administrador AI.' }, req);
+        const inventory = await effectiveAIAdministrator.inspect({ probe: url.searchParams.get('probe') === 'true' });
+        return sendJson(res, 200, { organizationId: orgId, ...inventory }, req);
+      }
 
       const agentWorkflowMatch = path.match(/^\/api\/agent-workflows\/([^/]+)(?:\/run)?$/);
       if (method === 'POST' && path === '/api/agent-workflows') {

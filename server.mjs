@@ -16,6 +16,8 @@ import { RateLimiter } from './src/shared/security/rate-limiter.mjs';
 import { AIAdministrator, CapabilityDiscoveryManager, createAIOrchestrator } from './src/modules/ai-orchestration/index.mjs';
 import { AgentOrchestrator } from './src/modules/agent-orchestration/index.mjs';
 import { PostgresPlatformStore } from './services/persistence/postgres-platform-store.mjs';
+import { TaskGraph } from './src/modules/agent-orchestration/domain/task-graph.mjs';
+import { WorkflowStateMachine } from './src/modules/agent-orchestration/domain/workflow-state-machine.mjs';
 
 const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
 const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'dist');
@@ -101,6 +103,7 @@ export function createFullPlatformServer({
   const effectiveAIAdministrator = aiAdministrator ?? new AIAdministrator({ providers: aiOrchestrator.providers, catalog: aiOrchestrator.catalog });
   const effectiveCapabilityDiscovery = capabilityDiscovery ?? new CapabilityDiscoveryManager({ providerResolver: (providerId) => aiOrchestrator.providers.some((provider) => provider.metadata().id === providerId) });
   const effectiveAgentOrchestrator = agentOrchestrator ?? new AgentOrchestrator({
+    workflowStore: platformStore ?? undefined,
     executor: async ({ workflow, task, agent }) => {
       const result = await aiOrchestrator.execute({
         task: `agent_${task.skill}`,
@@ -151,8 +154,15 @@ export function createFullPlatformServer({
     notificationsStore.set(orgId, entries.slice(0, 100));
   }
 
-  function ensureProject(orgId, projectId = 'default-project') {
+  async function ensureProject(orgId, projectId = 'default-project', details = {}) {
     const key = `${orgId}:${projectId}`;
+    if (platformStore) {
+      if (!projectsStore.has(key)) {
+        const project = await platformStore.getOrCreateProject(orgId, { id: projectId, ...details }, details.owner ?? null);
+        projectsStore.set(key, project);
+      }
+      return projectsStore.get(key);
+    }
     if (!projectsStore.has(key)) {
       projectsStore.set(key, {
         id: projectId,
@@ -168,6 +178,15 @@ export function createFullPlatformServer({
       });
     }
     return projectsStore.get(key);
+  }
+
+  function hydrateWorkflow(snapshot) {
+    if (!snapshot) return null;
+    return {
+      ...snapshot,
+      tasks: new TaskGraph(snapshot.tasks ?? []),
+      stateMachine: new WorkflowStateMachine(snapshot.stateMachine ?? {}),
+    };
   }
 
   function sendJson(res, statusCode, data, req = null, extraHeaders = {}) {
@@ -317,19 +336,24 @@ export function createFullPlatformServer({
         const workflow = effectiveAgentOrchestrator.createWorkflow({ organizationId: orgId, projectId: body.projectId ?? 'default-project', goal: body.goal, mode: body.mode ?? 'automatic', limits: body.limits });
         workflow.createdBy = userId;
         agentWorkflowsStore.set(`${orgId}:${workflow.id}`, workflow);
+        if (platformStore) await platformStore.createOrUpdateWorkflow(workflow);
         addAuditEvent(orgId, { actorUserId: userId, action: 'agent.workflow.created', resourceId: workflow.id, projectId: workflow.projectId, metadata: { mode: workflow.mode, taskCount: workflow.tasks.list().length } });
         return sendJson(res, 201, serializeAgentWorkflow(workflow), req);
       }
       if (agentWorkflowMatch && method === 'GET' && path === `/api/agent-workflows/${agentWorkflowMatch[1]}`) {
-        const workflow = agentWorkflowsStore.get(`${orgId}:${agentWorkflowMatch[1]}`);
+        const persisted = platformStore ? await platformStore.getWorkflow(orgId, agentWorkflowMatch[1]) : null;
+        const workflow = persisted ? hydrateWorkflow(persisted) : agentWorkflowsStore.get(`${orgId}:${agentWorkflowMatch[1]}`);
         if (!workflow) return sendJson(res, 404, { error: 'Workflow multiagente no encontrado' }, req);
         return sendJson(res, 200, serializeAgentWorkflow(workflow), req);
       }
       if (agentWorkflowMatch && method === 'POST' && path === `/api/agent-workflows/${agentWorkflowMatch[1]}/run`) {
-        const workflow = agentWorkflowsStore.get(`${orgId}:${agentWorkflowMatch[1]}`);
+        const persisted = platformStore ? await platformStore.getWorkflow(orgId, agentWorkflowMatch[1]) : null;
+        const workflow = persisted ? hydrateWorkflow(persisted) : agentWorkflowsStore.get(`${orgId}:${agentWorkflowMatch[1]}`);
         if (!workflow) return sendJson(res, 404, { error: 'Workflow multiagente no encontrado' }, req);
         if (workflow.mode === 'manual' && body.confirm !== true) return sendJson(res, 409, { error: 'El modo manual requiere confirmación explícita para ejecutar el workflow.' }, req);
         const result = await effectiveAgentOrchestrator.run(workflow);
+        agentWorkflowsStore.set(`${orgId}:${workflow.id}`, result);
+        if (platformStore) await platformStore.createOrUpdateWorkflow(result);
         addAuditEvent(orgId, { actorUserId: userId, action: 'agent.workflow.executed', resourceId: workflow.id, projectId: workflow.projectId, metadata: { status: result.status, repairAttempts: result.repairAttempts } });
         return sendJson(res, 200, serializeAgentWorkflow(result), req);
       }
@@ -345,7 +369,7 @@ export function createFullPlatformServer({
         }
         const files = validateWorkspaceFiles(body.files ?? []);
         if (!files.length) return sendJson(res, 422, { error: activeLang === 'en' ? 'At least one workspace file is required' : 'Se requiere al menos un archivo del workspace' }, req);
-        const project = ensureProject(orgId, body.projectId ?? 'default-project');
+        const project = await ensureProject(orgId, body.projectId ?? 'default-project');
         const budget = await getBudget(orgId);
         const requestedBudget = Number(body.maxCostUsd ?? budget.maxOperationCostUsd);
         if (requestedBudget > budget.maxOperationCostUsd) {
@@ -408,7 +432,7 @@ export function createFullPlatformServer({
         if (requestedBudget > budget.maxOperationCostUsd) {
           return sendJson(res, 402, { error: activeLang === 'en' ? 'Operation exceeds organization max cost' : 'La operación supera el costo máximo de la organización', budget }, req);
         }
-        const selectedProject = ensureProject(orgId, body.projectId ?? 'default-project');
+        const selectedProject = await ensureProject(orgId, body.projectId ?? 'default-project');
         const files = body.files === undefined ? undefined : validateWorkspaceFiles(body.files);
         if (!files && !Array.isArray(body.messages)) {
           return sendJson(res, 422, { error: activeLang === 'en' ? 'messages or files are required' : 'Se requiere messages o files' }, req);
@@ -567,15 +591,18 @@ export function createFullPlatformServer({
       }
 
       if (method === 'GET' && path === '/api/projects') {
-        const projects = [...projectsStore.values()].filter((project) => project.orgId === orgId);
-        if (!projects.length) projects.push(ensureProject(orgId));
+        const projects = platformStore
+          ? await platformStore.listProjects(orgId)
+          : [...projectsStore.values()].filter((project) => project.orgId === orgId);
+        for (const project of projects) projectsStore.set(`${orgId}:${project.id}`, project);
+        if (!projects.length) projects.push(await ensureProject(orgId));
         return sendJson(res, 200, { projects }, req);
       }
 
       if (method === 'POST' && path === '/api/projects') {
         if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para crear proyectos' }, req);
         const projectId = String(body.id ?? crypto.randomUUID());
-        const project = ensureProject(orgId, projectId);
+        const project = await ensureProject(orgId, projectId, { name: body.name, repoUrl: body.repoUrl, owner: userId });
         project.name = String(body.name ?? project.name);
         project.owner = userId;
         project.updatedAt = new Date().toISOString();
@@ -623,7 +650,7 @@ export function createFullPlatformServer({
         }
         const files = validateWorkspaceFiles(body.files ?? []);
         const projectId = body.projectId ?? crypto.randomUUID();
-        const project = ensureProject(orgId, projectId);
+        const project = await ensureProject(orgId, projectId, { name: body.name, repoUrl: body.repoUrl, owner: userId });
         const astGraph = buildProjectAstGraph(files);
         const sastReport = sastScanner.scanFiles(files, activeLang);
         const snapshots = snapshotService.seedInitialBranch(projectId, userId);

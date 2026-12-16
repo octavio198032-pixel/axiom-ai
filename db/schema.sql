@@ -254,7 +254,7 @@ CREATE TABLE IF NOT EXISTS workflows (
   mode TEXT NOT NULL DEFAULT 'automatic'
     CHECK (mode IN ('automatic', 'supervised', 'manual')),
   status TEXT NOT NULL DEFAULT 'draft'
-    CHECK (status IN ('draft', 'planned', 'executing', 'validating', 'repairing', 'revalidating', 'ready_for_approval', 'completed', 'blocked', 'needs_review', 'stopped')),
+    CHECK (status IN ('draft', 'planned', 'executing', 'validating', 'repairing', 'revalidating', 'ready_for_approval', 'delivered', 'completed', 'blocked', 'needs_review', 'stopped')),
   repair_attempts INTEGER NOT NULL DEFAULT 0 CHECK (repair_attempts >= 0),
   validation_rounds INTEGER NOT NULL DEFAULT 0 CHECK (validation_rounds >= 0),
   cost_usd NUMERIC(14, 6) NOT NULL DEFAULT 0 CHECK (cost_usd >= 0),

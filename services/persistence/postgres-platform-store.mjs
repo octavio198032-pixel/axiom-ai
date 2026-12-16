@@ -59,10 +59,136 @@ function mapNotification(row) {
   };
 }
 
+function mapProject(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    orgId: row.org_id,
+    name: row.name,
+    activeBranch: row.active_branch,
+    repoUrl: row.repo_url,
+    owner: row.created_by,
+    riskLevel: 'low',
+    status: 'active',
+    criticalFindings: 0,
+    lastAuditAt: null,
+    pipelineStatus: 'not_configured',
+    createdAt: row.created_at,
+    updatedAt: row.created_at,
+  };
+}
+
+function mapWorkflow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    organizationId: row.org_id,
+    projectId: row.project_id,
+    createdBy: row.created_by,
+    goal: row.goal,
+    mode: row.mode,
+    status: row.status,
+    repairAttempts: row.repair_attempts,
+    validationRounds: row.validation_rounds,
+    costUsd: Number(row.cost_usd),
+    stopReason: row.stop_reason,
+    limits: row.limits,
+    tasks: row.tasks,
+    stateMachine: row.state_machine,
+    audit: row.audit,
+    findings: row.findings,
+    artifacts: row.artifacts,
+    lastValidation: row.last_validation,
+    contractValidation: row.contract_validation,
+    approvedActions: row.approved_actions,
+    createdAt: row.created_at,
+    startedAt: row.started_at,
+    completedAt: row.completed_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function stableProjectId(orgId, projectId) {
+  const digest = crypto.createHash('sha256').update(`${orgId}:${projectId}`).digest('hex').slice(0, 32).split('');
+  digest[12] = '5';
+  digest[16] = ((parseInt(digest[16], 16) & 0x3) | 0x8).toString(16);
+  return `${digest.slice(0, 8).join('')}-${digest.slice(8, 12).join('')}-${digest.slice(12, 16).join('')}-${digest.slice(16, 20).join('')}-${digest.slice(20).join('')}`;
+}
+
 export class PostgresPlatformStore {
   constructor(pool) {
     if (!pool) throw new Error('PostgresPlatformStore requiere un pool.');
     this.pool = pool;
+  }
+
+  async getOrCreateProject(orgId, project = {}, createdBy = null) {
+    const projectId = project.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(project.id))
+      ? project.id
+      : stableProjectId(orgId, project.id ?? 'default-project');
+    const row = await this.withOrganization(orgId, async (client) => {
+      const result = await client.query(
+        `INSERT INTO projects (id, org_id, name, active_branch, repo_url, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, repo_url = EXCLUDED.repo_url
+         RETURNING *`,
+        [projectId, orgId, project.name ?? (project.id === 'default-project' ? 'AXIOM Core Workspace' : project.id ?? 'AXIOM Workspace'), project.activeBranch ?? 'main', project.repoUrl ?? null, createdBy ?? project.owner ?? null],
+      );
+      return result.rows[0];
+    });
+    return mapProject(row);
+  }
+
+  async listProjects(orgId) {
+    return this.withOrganization(orgId, async (client) => {
+      const result = await client.query(`SELECT * FROM projects WHERE org_id = $1 ORDER BY created_at ASC LIMIT 500`, [orgId]);
+      return result.rows.map(mapProject);
+    });
+  }
+
+  async createOrUpdateWorkflow(workflow) {
+    const projectId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(workflow.projectId ?? ''))
+      ? workflow.projectId
+      : null;
+    const row = await this.withOrganization(workflow.organizationId, async (client) => {
+      const result = await client.query(
+        `INSERT INTO workflows (
+           id, org_id, project_id, created_by, goal, mode, status,
+           repair_attempts, validation_rounds, cost_usd, stop_reason,
+           limits, tasks, state_machine, audit, findings, artifacts,
+           last_validation, contract_validation, approved_actions,
+           started_at, completed_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+                   $12::jsonb, $13::jsonb, $14::jsonb, $15::jsonb, $16::jsonb,
+                   $17::jsonb, $18::jsonb, $19::jsonb, $20, $21)
+         ON CONFLICT (id) DO UPDATE SET
+           project_id = EXCLUDED.project_id, created_by = EXCLUDED.created_by,
+           goal = EXCLUDED.goal, mode = EXCLUDED.mode, status = EXCLUDED.status,
+           repair_attempts = EXCLUDED.repair_attempts, validation_rounds = EXCLUDED.validation_rounds,
+           cost_usd = EXCLUDED.cost_usd, stop_reason = EXCLUDED.stop_reason,
+           limits = EXCLUDED.limits, tasks = EXCLUDED.tasks, state_machine = EXCLUDED.state_machine,
+           audit = EXCLUDED.audit, findings = EXCLUDED.findings, artifacts = EXCLUDED.artifacts,
+           last_validation = EXCLUDED.last_validation, contract_validation = EXCLUDED.contract_validation,
+           approved_actions = EXCLUDED.approved_actions, started_at = EXCLUDED.started_at,
+           completed_at = EXCLUDED.completed_at
+         RETURNING *`,
+        [workflow.id, workflow.organizationId, projectId, workflow.createdBy ?? null, workflow.goal, workflow.mode, workflow.status,
+          workflow.repairAttempts ?? 0, workflow.validationRounds ?? 0, Number(workflow.costUsd ?? 0), workflow.stopReason ?? null,
+          JSON.stringify(workflow.limits ?? {}), JSON.stringify(workflow.tasks?.list?.() ?? workflow.tasks ?? []),
+          JSON.stringify(workflow.stateMachine ?? {}), JSON.stringify(workflow.audit ?? []), JSON.stringify(workflow.findings ?? []),
+          JSON.stringify(workflow.artifacts ?? []), workflow.lastValidation ? JSON.stringify(workflow.lastValidation) : null,
+          workflow.contractValidation ? JSON.stringify(workflow.contractValidation) : null, JSON.stringify(workflow.approvedActions ?? []),
+          workflow.startedAt ?? null, workflow.completedAt ?? null],
+      );
+      return result.rows[0];
+    });
+    return mapWorkflow(row);
+  }
+
+  async getWorkflow(orgId, workflowId) {
+    return this.withOrganization(orgId, async (client) => {
+      const result = await client.query(`SELECT * FROM workflows WHERE org_id = $1 AND id = $2 LIMIT 1`, [orgId, workflowId]);
+      return mapWorkflow(result.rows[0]);
+    });
   }
 
   async withOrganization(orgId, callback) {

@@ -92,6 +92,9 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `GET /api/credits` (autenticado)
 - `POST /api/ai/operations` (autenticado y rol permitido)
 - `GET /api/ai/operations/:id` (autenticado y aislado por organización)
+- `GET /api/ai/usage` (consumo agregado por organización: tokens, costo, proveedores y fallbacks)
+
+El frontend incluye el panel **Consumo AI en tiempo real**, que consulta este agregado cada 10 segundos y muestra operaciones recientes, tokens de entrada/salida, costo estimado y distribución por proveedor. El agregado actual usa el registro de operaciones en memoria; para producción debe persistirse en PostgreSQL o en un almacén de métricas.
 
 ## Estructura modular
 

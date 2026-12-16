@@ -201,6 +201,60 @@ export function createFullPlatformServer({
       }
 
       const aiOperationMatch = path.match(/^\/api\/ai\/operations\/([^/]+)$/);
+      if (method === 'GET' && path === '/api/ai/usage') {
+        if (!['owner', 'admin', 'developer'].includes(orgRole)) {
+          return sendJson(res, 403, { error: activeLang === 'en' ? 'Insufficient role to view AI usage' : 'Rol insuficiente para consultar consumo de IA' }, req);
+        }
+        const operations = [...aiOperationsStore.values()].filter((operation) => operation.orgId === orgId);
+        const completed = operations.filter((operation) => operation.status === 'completed');
+        const byProvider = {};
+        let inputTokens = 0;
+        let outputTokens = 0;
+        let estimatedCostUsd = 0;
+        let fallbackCount = 0;
+        for (const operation of completed) {
+          inputTokens += Number(operation.usage?.inputTokens ?? 0);
+          outputTokens += Number(operation.usage?.outputTokens ?? 0);
+          estimatedCostUsd += Number(operation.usage?.estimatedCostUsd ?? 0);
+          if (operation.routing?.fallbackUsed) fallbackCount += 1;
+          const provider = operation.provider ?? 'unknown';
+          byProvider[provider] ??= { requests: 0, inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 };
+          byProvider[provider].requests += 1;
+          byProvider[provider].inputTokens += Number(operation.usage?.inputTokens ?? 0);
+          byProvider[provider].outputTokens += Number(operation.usage?.outputTokens ?? 0);
+          byProvider[provider].estimatedCostUsd += Number(operation.usage?.estimatedCostUsd ?? 0);
+        }
+        const recentOperations = operations
+          .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+          .slice(0, 20)
+          .map((operation) => ({
+            operationId: operation.operationId,
+            task: operation.task,
+            status: operation.status,
+            provider: operation.provider ?? null,
+            model: operation.model ?? null,
+            createdAt: operation.createdAt,
+            completedAt: operation.completedAt ?? null,
+            estimatedCostUsd: Number(operation.usage?.estimatedCostUsd ?? 0),
+            totalTokens: Number(operation.usage?.inputTokens ?? 0) + Number(operation.usage?.outputTokens ?? 0),
+            fallbackUsed: Boolean(operation.routing?.fallbackUsed),
+          }));
+        return sendJson(res, 200, {
+          organizationId: orgId,
+          updatedAt: new Date().toISOString(),
+          requests: operations.length,
+          completedRequests: completed.length,
+          failedRequests: operations.filter((operation) => operation.status === 'failed').length,
+          inputTokens,
+          outputTokens,
+          totalTokens: inputTokens + outputTokens,
+          estimatedCostUsd: Number(estimatedCostUsd.toFixed(6)),
+          fallbackCount,
+          byProvider,
+          recentOperations,
+        }, req);
+      }
+
       if (method === 'GET' && aiOperationMatch) {
         const operation = aiOperationsStore.get(aiOperationMatch[1]);
         if (!operation || operation.orgId !== orgId) return sendJson(res, 404, { error: 'Operación no encontrada' }, req);

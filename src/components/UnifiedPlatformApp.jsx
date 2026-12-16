@@ -1,5 +1,6 @@
 // src/components/UnifiedPlatformApp.jsx
 import React, { useState } from 'react';
+import { AIUsagePanel } from './AIUsagePanel.jsx';
 
 const DICT = {
   es: {
@@ -17,8 +18,9 @@ const DICT = {
       branches: '3. Sandbox y Rollback',
       team: '4. Equipo y RBAC',
       credits: '5. Créditos y Garantía $0',
-      rls: '6. Políticas RLS',
-      deploy: '7. PR y Producción',
+      usage: '6. Consumo AI en tiempo real',
+      rls: '7. Políticas RLS',
+      deploy: '8. PR y Producción',
     },
     analyzeBtn: 'Auditar Código y Generar Grafo AST',
     approveBtn: 'Aprobar y Crear Snapshot en Sandbox',
@@ -42,8 +44,9 @@ const DICT = {
       branches: '3. Sandbox & Rollback',
       team: '4. Team & RBAC',
       credits: '5. Credits & $0 Guarantee',
-      rls: '6. RLS Policies',
-      deploy: '7. PR & Production',
+      usage: '6. Real-time AI Usage',
+      rls: '7. RLS Policies',
+      deploy: '8. PR & Production',
     },
     analyzeBtn: 'Audit Code & Build AST Graph',
     approveBtn: 'Approve & Create Sandbox Snapshot',
@@ -323,6 +326,10 @@ export function UnifiedPlatformApp({ apiBaseUrl = 'http://localhost:3000' }) {
           <h3>{t.nav.credits}</h3>
           <pre style={{ fontSize: 13 }}>{JSON.stringify(workspaceData?.credits ?? { dailyLimitUsd: 25, totalSpentUsd: 0, waivedRegressionsCount: 0 }, null, 2)}</pre>
         </section>
+      )}
+
+      {activeTab === 'usage' && (
+        <AIUsagePanel apiBaseUrl={apiBaseUrl} session={session} lang={lang} styles={styles} />
       )}
 
       {activeTab === 'rls' && (

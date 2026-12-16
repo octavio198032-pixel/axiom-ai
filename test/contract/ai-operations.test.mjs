@@ -42,6 +42,14 @@ test('contrato: crea y consulta una operación AI autenticada', async (t) => {
   const read = await fetch(`${baseUrl}/api/ai/operations/${operation.operationId}`, { headers: { Authorization: `Bearer ${token}` } });
   assert.equal(read.status, 200);
   assert.equal((await read.json()).operationId, operation.operationId);
+
+  const usageResponse = await fetch(`${baseUrl}/api/ai/usage`, { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(usageResponse.status, 200);
+  const usage = await usageResponse.json();
+  assert.equal(usage.requests, 1);
+  assert.equal(usage.totalTokens, 15);
+  assert.equal(usage.estimatedCostUsd, 0.01);
+  assert.equal(usage.byProvider.openai.requests, 1);
 });
 
 test('contrato: AI rechaza petición sin mensajes ni archivos', async (t) => {

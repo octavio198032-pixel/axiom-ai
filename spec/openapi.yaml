@@ -61,6 +61,19 @@ paths:
           description: Operación encontrada
         '404':
           description: Operación no encontrada
+  /api/ai/usage:
+    get:
+      summary: Consultar consumo AI agregado de la organización
+      description: Devuelve tokens, costo estimado, fallbacks, desglose por proveedor y operaciones recientes.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Consumo de la organización
+        '401':
+          description: Autenticación requerida
+        '403':
+          description: Rol insuficiente
 components:
   securitySchemes:
     bearerAuth:

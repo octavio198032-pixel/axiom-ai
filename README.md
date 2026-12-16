@@ -99,6 +99,7 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `src/modules/security-gates/`: escaneo SAST y reglas de aprobación.
 - `src/modules/sandbox/`: snapshots y rollback.
 - `src/modules/governance/`: créditos y controles de gobernanza.
+- `src/modules/ai-orchestration/`: catálogo, complejidad, routing y adaptadores Claude/GPT/Gemini.
 - `src/shared/`: errores HTTP, validación y políticas de seguridad reutilizables.
 - `test/unit/`, `test/integration/`, `test/contract/`: pruebas separadas por responsabilidad.
 - `spec/openapi.yaml`: contrato HTTP mínimo.

@@ -5,3 +5,4 @@ export { analyzeWorkspace } from '../modules/workspace-analysis/index.mjs';
 export { SastScannerService, canApplyProposal } from '../modules/security-gates/index.mjs';
 export { SnapshotBranchService } from '../modules/sandbox/index.mjs';
 export { CreditLedgerService } from '../modules/governance/index.mjs';
+export { AIOrchestrator, createAIOrchestrator, createConfiguredProviders } from '../modules/ai-orchestration/index.mjs';

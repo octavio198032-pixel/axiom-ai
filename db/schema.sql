@@ -139,21 +139,27 @@ ALTER TABLE ai_proposals FORCE ROW LEVEL SECURITY;
 ALTER TABLE credit_ledger ENABLE ROW LEVEL SECURITY;
 ALTER TABLE credit_ledger FORCE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS p_org_members_isolation ON org_members;
 CREATE POLICY p_org_members_isolation ON org_members
   USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
 
+DROP POLICY IF EXISTS p_projects_isolation ON projects;
 CREATE POLICY p_projects_isolation ON projects
   USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
 
+DROP POLICY IF EXISTS p_participants_isolation ON project_participants;
 CREATE POLICY p_participants_isolation ON project_participants
   USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
 
+DROP POLICY IF EXISTS p_snapshots_isolation ON sandbox_snapshots;
 CREATE POLICY p_snapshots_isolation ON sandbox_snapshots
   USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
 
+DROP POLICY IF EXISTS p_proposals_isolation ON ai_proposals;
 CREATE POLICY p_proposals_isolation ON ai_proposals
   USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
 
+DROP POLICY IF EXISTS p_ledger_isolation ON credit_ledger;
 CREATE POLICY p_ledger_isolation ON credit_ledger
   USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
 

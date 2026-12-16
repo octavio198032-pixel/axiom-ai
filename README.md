@@ -81,6 +81,16 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `spec/openapi.yaml`: contrato HTTP mínimo.
 - `.github/workflows/ci.yml`: instalación, pruebas y validación automática en GitHub Actions.
 
+## Persistencia PostgreSQL
+
+La aplicación puede usar PostgreSQL cuando se define `DATABASE_URL`. El esquema inicial es idempotente y habilita RLS para los recursos organizacionales. Para aplicarlo:
+
+```bash
+DATABASE_URL=postgres://usuario:password@localhost:5432/axiom npm run db:migrate
+```
+
+La ausencia de `DATABASE_URL` mantiene el modo de prototipo en memoria; no se intenta abrir una conexión accidentalmente.
+
 Para verificar que una instancia ya iniciada responde correctamente:
 
 ```bash

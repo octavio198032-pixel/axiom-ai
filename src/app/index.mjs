@@ -1,4 +1,5 @@
 export { config, loadConfig } from './config.mjs';
+export { createDatabasePool, databaseOptions, migrateDatabase } from './database.mjs';
 export { AuthTeamService } from '../modules/identity/index.mjs';
 export { analyzeWorkspace } from '../modules/workspace-analysis/index.mjs';
 export { SastScannerService, canApplyProposal } from '../modules/security-gates/index.mjs';

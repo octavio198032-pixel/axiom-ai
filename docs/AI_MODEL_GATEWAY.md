@@ -227,6 +227,29 @@ El inventario administrativo se consulta mediante `GET /api/ai/admin/models` par
 
 Las métricas no sustituyen las políticas: un proveedor rápido pero caro, sin capacidad requerida, no saludable o fuera del presupuesto queda excluido. Un fallback solo se permite si el error es transitorio y la política de la operación lo permite.
 
+## Descubrimiento automático de modelos y habilidades
+
+AXIOM puede recibir manifiestos de nuevos modelos y skills sin modificar el núcleo de la plataforma. El ciclo es deliberadamente controlado:
+
+```text
+discover → validate manifest → pending_review → approve → activate
+```
+
+Un modelo descubierto debe declarar proveedor, nombre, capacidades y, cuando corresponda, calidad y precios. Una skill debe declarar identificador, versión, modos permitidos y un validador independiente. Los manifiestos inválidos quedan rechazados.
+
+Endpoints administrativos:
+
+```text
+GET  /api/ai/admin/discovery
+POST /api/ai/admin/discovery
+POST /api/ai/admin/discovery/:id/approve
+POST /api/ai/admin/discovery/:id/activate
+```
+
+Solo `owner` y `admin` pueden gestionar el ciclo. Activar un modelo requiere que exista un adaptador registrado para su proveedor; activar una skill no concede por sí solo permisos de archivos, red o ejecución. La incorporación nunca ejecuta código desconocido automáticamente: primero exige manifiesto válido, aprobación, sandbox, política y validación.
+
+Los registros de descubrimiento están aislados por `organizationId`: una organización no puede listar, aprobar ni activar capacidades descubiertas por otra.
+
 ## Referencias de integración
 
 - [Anthropic Messages API](https://docs.anthropic.com/en/api/messages)

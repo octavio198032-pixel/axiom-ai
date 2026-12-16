@@ -7,6 +7,7 @@ import { EnvironmentSecretProvider } from './ports/secret-provider.mjs';
 
 export { AIOrchestrator } from './application/ai-orchestrator.mjs';
 export { AIAdministrator } from './application/ai-administrator.mjs';
+export { CapabilityDiscoveryManager, createCapabilityManifestId } from './application/capability-discovery.mjs';
 export { analyzeComplexity } from './domain/complexity-analyzer.mjs';
 export { MODEL_CATALOG, findModel } from './domain/model-catalog.mjs';
 export { LLMProvider, LLMProviderError } from './domain/llm-provider.mjs';

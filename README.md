@@ -94,6 +94,8 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `GET /api/ai/operations/:id` (autenticado y aislado por organización)
 - `GET /api/ai/usage` (consumo agregado por organización: tokens, costo, proveedores y fallbacks)
 - `GET /api/ai/admin/models` (inventario AI para owner/admin; admite `?probe=true` para health checks explícitos)
+- `GET|POST /api/ai/admin/discovery` (inventario y descubrimiento controlado de modelos/skills)
+- `POST /api/ai/admin/discovery/:id/approve` y `POST /api/ai/admin/discovery/:id/activate` (revisión y activación administrativa)
 - `GET|PUT /api/ai/budget` (presupuesto, límites, proveedores permitidos y umbral de aprobación)
 - `GET|POST /api/projects` (proyectos organizacionales con riesgo, hallazgos y pipeline)
 - `GET /api/notifications` y `POST /api/notifications/read-all` (alertas operativas)

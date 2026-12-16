@@ -12,7 +12,7 @@ import { CreditLedgerService } from './services/governance/credit-ledger-service
 import { config } from './src/app/config.mjs';
 import { validateWorkspaceFiles } from './src/shared/validation/input.mjs';
 import { RateLimiter } from './src/shared/security/rate-limiter.mjs';
-import { AIAdministrator, createAIOrchestrator } from './src/modules/ai-orchestration/index.mjs';
+import { AIAdministrator, CapabilityDiscoveryManager, createAIOrchestrator } from './src/modules/ai-orchestration/index.mjs';
 import { AgentOrchestrator } from './src/modules/agent-orchestration/index.mjs';
 
 const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
@@ -51,6 +51,7 @@ export function createFullPlatformServer({
   authRateLimiter = new RateLimiter({ limit: 20, windowMs: 60_000 }),
   aiOrchestrator = createAIOrchestrator(),
   aiAdministrator = null,
+  capabilityDiscovery = null,
   agentOrchestrator = null,
 } = {}) {
   const proposalsStore = new Map();
@@ -61,6 +62,7 @@ export function createFullPlatformServer({
   const auditLogStore = new Map();
   const agentWorkflowsStore = new Map();
   const effectiveAIAdministrator = aiAdministrator ?? new AIAdministrator({ providers: aiOrchestrator.providers, catalog: aiOrchestrator.catalog });
+  const effectiveCapabilityDiscovery = capabilityDiscovery ?? new CapabilityDiscoveryManager({ providerResolver: (providerId) => aiOrchestrator.providers.some((provider) => provider.metadata().id === providerId) });
   const effectiveAgentOrchestrator = agentOrchestrator ?? new AgentOrchestrator({
     executor: async ({ workflow, task, agent }) => {
       const result = await aiOrchestrator.execute({
@@ -246,6 +248,26 @@ export function createFullPlatformServer({
         if (!['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Se requiere rol owner o admin para consultar el administrador AI.' }, req);
         const inventory = await effectiveAIAdministrator.inspect({ probe: url.searchParams.get('probe') === 'true' });
         return sendJson(res, 200, { organizationId: orgId, ...inventory }, req);
+      }
+      if (method === 'GET' && path === '/api/ai/admin/discovery') {
+        if (!['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Se requiere rol owner o admin para consultar descubrimientos.' }, req);
+        return sendJson(res, 200, { organizationId: orgId, capabilities: effectiveCapabilityDiscovery.list({ organizationId: orgId }) }, req);
+      }
+      if (method === 'POST' && path === '/api/ai/admin/discovery') {
+        if (!['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Se requiere rol owner o admin para descubrir capacidades.' }, req);
+        const discovered = effectiveCapabilityDiscovery.discover({ models: Array.isArray(body.models) ? body.models : [], skills: Array.isArray(body.skills) ? body.skills : [], discoveredBy: userId, organizationId: orgId });
+        addAuditEvent(orgId, { actorUserId: userId, action: 'ai.capabilities.discovered', resourceId: crypto.randomUUID(), metadata: { count: discovered.length } });
+        return sendJson(res, 202, { capabilities: discovered }, req);
+      }
+      const discoveryMatch = path.match(/^\/api\/ai\/admin\/discovery\/([^/]+)\/(approve|activate)$/);
+      if (discoveryMatch && method === 'POST') {
+        if (!['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Se requiere rol owner o admin para modificar descubrimientos.' }, req);
+        const id = decodeURIComponent(discoveryMatch[1]);
+        const capability = discoveryMatch[2] === 'approve'
+          ? effectiveCapabilityDiscovery.approve(id, { approvedBy: userId, reason: body.reason, organizationId: orgId })
+          : effectiveCapabilityDiscovery.activate(id, { organizationId: orgId, providerAvailable: (providerId) => aiOrchestrator.providers.some((provider) => provider.metadata().id === providerId) });
+        addAuditEvent(orgId, { actorUserId: userId, action: `ai.capability.${discoveryMatch[2]}`, resourceId: id, metadata: { capabilityType: capability.type } });
+        return sendJson(res, 200, capability, req);
       }
 
       const agentWorkflowMatch = path.match(/^\/api\/agent-workflows\/([^/]+)(?:\/run)?$/);

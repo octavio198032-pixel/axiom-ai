@@ -74,6 +74,62 @@ paths:
           description: Autenticación requerida
         '403':
           description: Rol insuficiente
+  /api/ai/budget:
+    get:
+      summary: Consultar presupuesto de la organización
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Política de presupuesto
+    put:
+      summary: Actualizar política de presupuesto
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Política actualizada
+        '403':
+          description: Solo owner o admin
+  /api/projects:
+    get:
+      summary: Listar proyectos de la organización
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Proyectos
+    post:
+      summary: Crear proyecto
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Proyecto creado
+  /api/notifications:
+    get:
+      summary: Listar notificaciones organizacionales
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Notificaciones
+  /api/audit-log:
+    get:
+      summary: Consultar auditoría organizacional
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Eventos de auditoría
+  /api/onboarding:
+    get:
+      summary: Consultar progreso de onboarding
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Progreso
 components:
   securitySchemes:
     bearerAuth:

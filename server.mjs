@@ -52,6 +52,57 @@ export function createFullPlatformServer({
 } = {}) {
   const proposalsStore = new Map();
   const aiOperationsStore = new Map();
+  const budgetsStore = new Map();
+  const projectsStore = new Map();
+  const notificationsStore = new Map();
+  const auditLogStore = new Map();
+
+  function getBudget(orgId) {
+    if (!budgetsStore.has(orgId)) {
+      budgetsStore.set(orgId, {
+        monthlyBudgetUsd: 250,
+        dailyBudgetUsd: 15,
+        maxOperationCostUsd: 1,
+        requireApprovalAboveUsd: 0.5,
+        allowedProviders: ['openai', 'anthropic', 'google'],
+        blockedModels: [],
+        alertThresholds: [50, 80, 100],
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    return budgetsStore.get(orgId);
+  }
+
+  function addAuditEvent(orgId, event) {
+    const entries = auditLogStore.get(orgId) ?? [];
+    entries.unshift({ id: crypto.randomUUID(), orgId, createdAt: new Date().toISOString(), ...event });
+    auditLogStore.set(orgId, entries.slice(0, 200));
+  }
+
+  function addNotification(orgId, notification) {
+    const entries = notificationsStore.get(orgId) ?? [];
+    entries.unshift({ id: crypto.randomUUID(), orgId, read: false, createdAt: new Date().toISOString(), ...notification });
+    notificationsStore.set(orgId, entries.slice(0, 100));
+  }
+
+  function ensureProject(orgId, projectId = 'default-project') {
+    const key = `${orgId}:${projectId}`;
+    if (!projectsStore.has(key)) {
+      projectsStore.set(key, {
+        id: projectId,
+        orgId,
+        name: projectId === 'default-project' ? 'AXIOM Core Workspace' : projectId,
+        riskLevel: 'low',
+        status: 'active',
+        criticalFindings: 0,
+        lastAuditAt: null,
+        pipelineStatus: 'not_configured',
+        owner: null,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    return projectsStore.get(key);
+  }
 
   function sendJson(res, statusCode, data, req = null, extraHeaders = {}) {
     const origin = req?.headers?.origin;
@@ -170,6 +221,12 @@ export function createFullPlatformServer({
         if (!['owner', 'admin', 'developer'].includes(orgRole)) {
           return sendJson(res, 403, { error: activeLang === 'en' ? 'Insufficient role for AI operations' : 'Rol insuficiente para operaciones de IA' }, req);
         }
+        const budget = getBudget(orgId);
+        const requestedBudget = Number(body.maxCostUsd ?? 0);
+        if (requestedBudget > budget.maxOperationCostUsd) {
+          return sendJson(res, 402, { error: activeLang === 'en' ? 'Operation exceeds organization max cost' : 'La operación supera el costo máximo de la organización', budget }, req);
+        }
+        const selectedProject = ensureProject(orgId, body.projectId ?? 'default-project');
         const files = body.files === undefined ? undefined : validateWorkspaceFiles(body.files);
         if (!files && !Array.isArray(body.messages)) {
           return sendJson(res, 422, { error: activeLang === 'en' ? 'messages or files are required' : 'Se requiere messages o files' }, req);
@@ -179,11 +236,13 @@ export function createFullPlatformServer({
           operationId,
           orgId,
           userId,
+          projectId: selectedProject.id,
           task: String(body.task ?? 'general'),
           status: 'running',
           createdAt: new Date().toISOString(),
         };
         aiOperationsStore.set(operationId, operation);
+        addAuditEvent(orgId, { actorUserId: userId, action: 'ai.operation.started', resourceId: operationId, projectId: selectedProject.id, metadata: { task: operation.task } });
         try {
           const result = await aiOrchestrator.execute({
             ...body,
@@ -192,10 +251,16 @@ export function createFullPlatformServer({
           });
           const completed = { ...operation, ...result, status: 'completed', completedAt: new Date().toISOString() };
           aiOperationsStore.set(operationId, completed);
+          addAuditEvent(orgId, { actorUserId: userId, action: 'ai.operation.completed', resourceId: operationId, projectId: selectedProject.id, metadata: { provider: completed.provider, model: completed.model, costUsd: completed.usage?.estimatedCostUsd ?? 0 } });
+          if (Number(completed.usage?.estimatedCostUsd ?? 0) >= budget.requireApprovalAboveUsd) {
+            addNotification(orgId, { type: 'cost_threshold', severity: 'warning', title: 'Operación AI de alto costo', message: `La operación ${operation.task} superó el umbral de aprobación.` });
+          }
           return sendJson(res, 200, completed, req);
         } catch (error) {
           const failed = { ...operation, status: 'failed', error: error.message, failedAt: new Date().toISOString() };
           aiOperationsStore.set(operationId, failed);
+          addAuditEvent(orgId, { actorUserId: userId, action: 'ai.operation.failed', resourceId: operationId, projectId: selectedProject.id, metadata: { error: error.message } });
+          addNotification(orgId, { type: 'ai_failure', severity: 'error', title: 'Operación AI fallida', message: error.message });
           return sendJson(res, error.statusCode ?? 502, failed, req);
         }
       }
@@ -205,7 +270,17 @@ export function createFullPlatformServer({
         if (!['owner', 'admin', 'developer'].includes(orgRole)) {
           return sendJson(res, 403, { error: activeLang === 'en' ? 'Insufficient role to view AI usage' : 'Rol insuficiente para consultar consumo de IA' }, req);
         }
-        const operations = [...aiOperationsStore.values()].filter((operation) => operation.orgId === orgId);
+        const from = url.searchParams.get('from');
+        const to = url.searchParams.get('to');
+        const providerFilter = url.searchParams.get('provider');
+        const projectFilter = url.searchParams.get('projectId');
+        const userFilter = url.searchParams.get('userId');
+        const operations = [...aiOperationsStore.values()].filter((operation) => operation.orgId === orgId)
+          .filter((operation) => !providerFilter || operation.provider === providerFilter)
+          .filter((operation) => !projectFilter || operation.projectId === projectFilter)
+          .filter((operation) => !userFilter || operation.userId === userFilter)
+          .filter((operation) => !from || operation.createdAt >= from)
+          .filter((operation) => !to || operation.createdAt <= to);
         const completed = operations.filter((operation) => operation.status === 'completed');
         const byProvider = {};
         let inputTokens = 0;
@@ -252,7 +327,34 @@ export function createFullPlatformServer({
           fallbackCount,
           byProvider,
           recentOperations,
+          filters: { from, to, provider: providerFilter, projectId: projectFilter, userId: userFilter },
+          budget: getBudget(orgId),
+          budgetUtilization: {
+            monthlyPercent: Number(((estimatedCostUsd / getBudget(orgId).monthlyBudgetUsd) * 100).toFixed(2)),
+            dailyPercent: Number(((estimatedCostUsd / getBudget(orgId).dailyBudgetUsd) * 100).toFixed(2)),
+          },
         }, req);
+      }
+
+      if (method === 'GET' && path === '/api/ai/budget') {
+        if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para consultar presupuesto' }, req);
+        return sendJson(res, 200, getBudget(orgId), req);
+      }
+
+      if (method === 'PUT' && path === '/api/ai/budget') {
+        if (!['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para administrar presupuesto' }, req);
+        const current = getBudget(orgId);
+        const next = { ...current };
+        for (const key of ['monthlyBudgetUsd', 'dailyBudgetUsd', 'maxOperationCostUsd', 'requireApprovalAboveUsd']) {
+          if (body[key] !== undefined) next[key] = Math.max(0, Number(body[key]));
+        }
+        if (Array.isArray(body.allowedProviders)) next.allowedProviders = body.allowedProviders.map(String);
+        if (Array.isArray(body.blockedModels)) next.blockedModels = body.blockedModels.map(String);
+        next.updatedAt = new Date().toISOString();
+        budgetsStore.set(orgId, next);
+        addAuditEvent(orgId, { actorUserId: userId, action: 'budget.updated', metadata: next });
+        addNotification(orgId, { type: 'budget_updated', severity: 'info', title: 'Presupuesto actualizado', message: 'La política de gasto de la organización fue actualizada.' });
+        return sendJson(res, 200, next, req);
       }
 
       if (method === 'GET' && aiOperationMatch) {
@@ -267,6 +369,48 @@ export function createFullPlatformServer({
         }, req);
       }
 
+      if (method === 'GET' && path === '/api/projects') {
+        const projects = [...projectsStore.values()].filter((project) => project.orgId === orgId);
+        if (!projects.length) projects.push(ensureProject(orgId));
+        return sendJson(res, 200, { projects }, req);
+      }
+
+      if (method === 'POST' && path === '/api/projects') {
+        if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para crear proyectos' }, req);
+        const projectId = String(body.id ?? crypto.randomUUID());
+        const project = ensureProject(orgId, projectId);
+        project.name = String(body.name ?? project.name);
+        project.owner = userId;
+        project.updatedAt = new Date().toISOString();
+        addAuditEvent(orgId, { actorUserId: userId, action: 'project.created', resourceId: project.id, metadata: { name: project.name } });
+        addNotification(orgId, { type: 'project_created', severity: 'info', title: 'Proyecto creado', message: project.name });
+        return sendJson(res, 201, { project }, req);
+      }
+
+      if (method === 'GET' && path === '/api/notifications') {
+        return sendJson(res, 200, { notifications: notificationsStore.get(orgId) ?? [] }, req);
+      }
+
+      if (method === 'POST' && path === '/api/notifications/read-all') {
+        const notifications = (notificationsStore.get(orgId) ?? []).map((notification) => ({ ...notification, read: true }));
+        notificationsStore.set(orgId, notifications);
+        return sendJson(res, 200, { notifications }, req);
+      }
+
+      if (method === 'GET' && path === '/api/audit-log') {
+        if (!['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para consultar auditoría' }, req);
+        return sendJson(res, 200, { events: auditLogStore.get(orgId) ?? [] }, req);
+      }
+
+      if (method === 'GET' && path === '/api/onboarding') {
+        const projects = [...projectsStore.values()].filter((project) => project.orgId === orgId);
+        const operations = [...aiOperationsStore.values()].filter((operation) => operation.orgId === orgId);
+        return sendJson(res, 200, {
+          completed: { organization: true, project: projects.length > 0, firstAudit: operations.length > 0, budget: budgetsStore.has(orgId), providerPolicy: budgetsStore.has(orgId) },
+          next: projects.length ? (operations.length ? 'review_results' : 'run_first_audit') : 'create_project',
+        }, req);
+      }
+
       // 3. Análisis de Código: Grafo AST + Escaneo SAST + Propuesta con Compuerta
       if (method === 'POST' && path === '/api/workspace/analyze') {
         if (!['owner', 'admin', 'developer'].includes(orgRole)) {
@@ -274,6 +418,7 @@ export function createFullPlatformServer({
         }
         const files = validateWorkspaceFiles(body.files ?? []);
         const projectId = body.projectId ?? crypto.randomUUID();
+        const project = ensureProject(orgId, projectId);
         const astGraph = buildProjectAstGraph(files);
         const sastReport = sastScanner.scanFiles(files, activeLang);
         const snapshots = snapshotService.seedInitialBranch(projectId, userId);
@@ -296,6 +441,12 @@ export function createFullPlatformServer({
           status: 'pending',
         };
         proposalsStore.set(proposalId, proposal);
+        project.lastAuditAt = new Date().toISOString();
+        project.riskLevel = sastReport.passed ? 'low' : 'high';
+        project.criticalFindings = sastReport.findings?.length ?? 0;
+        project.pipelineStatus = 'audit_passed';
+        addAuditEvent(orgId, { actorUserId: userId, action: 'workspace.audit.completed', resourceId: projectId, projectId, metadata: { score: sastReport.score, findings: project.criticalFindings } });
+        if (!sastReport.passed) addNotification(orgId, { type: 'security_finding', severity: 'error', title: 'Hallazgos de seguridad detectados', message: `El proyecto ${project.name} requiere atención.` });
 
         creditLedger.recordUsage({
           orgId,

@@ -93,8 +93,15 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `POST /api/ai/operations` (autenticado y rol permitido)
 - `GET /api/ai/operations/:id` (autenticado y aislado por organización)
 - `GET /api/ai/usage` (consumo agregado por organización: tokens, costo, proveedores y fallbacks)
+- `GET|PUT /api/ai/budget` (presupuesto, límites, proveedores permitidos y umbral de aprobación)
+- `GET|POST /api/projects` (proyectos organizacionales con riesgo, hallazgos y pipeline)
+- `GET /api/notifications` y `POST /api/notifications/read-all` (alertas operativas)
+- `GET /api/audit-log` (auditoría para owner/admin)
+- `GET /api/onboarding` (progreso del onboarding organizacional)
 
 El frontend incluye el panel **Consumo AI en tiempo real**, que consulta este agregado cada 10 segundos y muestra operaciones recientes, tokens de entrada/salida, costo estimado y distribución por proveedor. El agregado actual usa el registro de operaciones en memoria; para producción debe persistirse en PostgreSQL o en un almacén de métricas.
+
+El dashboard también incluye vistas de proyectos, alertas, onboarding y presupuesto. Los controles de costo rechazan operaciones que superen el máximo configurado y generan eventos de auditoría/notificaciones para fallos, hallazgos de seguridad y operaciones de alto costo.
 
 ## Estructura modular
 

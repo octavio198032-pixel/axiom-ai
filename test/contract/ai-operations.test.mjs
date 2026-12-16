@@ -67,3 +67,28 @@ test('contrato: AI rechaza petición sin mensajes ni archivos', async (t) => {
   });
   assert.equal(response.status, 422);
 });
+
+test('contrato: organización obtiene presupuesto, proyectos, alertas y onboarding', async (t) => {
+  const server = createFullPlatformServer({ aiOrchestrator: mockOrchestrator() });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const register = await fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'platform-controls@test.local', password: 'Password2026!', displayName: 'Platform Admin' }),
+  });
+  const { token } = await register.json();
+  const headers = { Authorization: `Bearer ${token}` };
+  const budget = await fetch(`${baseUrl}/api/ai/budget`, { headers });
+  assert.equal(budget.status, 200);
+  assert.equal((await budget.json()).monthlyBudgetUsd, 250);
+  const project = await fetch(`${baseUrl}/api/projects`, { headers });
+  assert.equal(project.status, 200);
+  assert.equal((await project.json()).projects.length, 1);
+  const notifications = await fetch(`${baseUrl}/api/notifications`, { headers });
+  assert.equal(notifications.status, 200);
+  const onboarding = await fetch(`${baseUrl}/api/onboarding`, { headers });
+  assert.equal(onboarding.status, 200);
+  assert.equal((await onboarding.json()).next, 'run_first_audit');
+});

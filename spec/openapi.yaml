@@ -73,6 +73,64 @@ paths:
           description: Rol insuficiente
         '422':
           description: Acción o archivos inválidos
+  /api/agent-workflows:
+    post:
+      summary: Crear un workflow multiagente
+      description: Genera un plan de habilidades, agentes y dependencias para ejecución automática, supervisada o manual.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [goal]
+              properties:
+                goal:
+                  type: string
+                projectId:
+                  type: string
+                mode:
+                  type: string
+                  enum: [automatic, supervised, manual]
+                limits:
+                  type: object
+      responses:
+        '201':
+          description: Workflow creado con tareas y dependencias
+  /api/agent-workflows/{workflowId}:
+    get:
+      summary: Consultar un workflow multiagente
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: workflowId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Estado, tareas, transiciones y auditoría del workflow
+        '404':
+          description: Workflow no encontrado
+  /api/agent-workflows/{workflowId}/run:
+    post:
+      summary: Ejecutar un workflow multiagente
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: workflowId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Workflow ejecutado y validado
+        '409':
+          description: Se requiere confirmación en modo manual
   /api/ai/operations:
     post:
       summary: Ejecutar una operación con selección automática de modelo

@@ -129,3 +129,27 @@ test('contrato: workspace assist rechaza acciones desconocidas', async (t) => {
   const response = await fetch(`http://127.0.0.1:${port}/api/workspace/assist`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'delete_everything', files: [{ path: 'src/a.js', content: 'export const a = 1;' }] }) });
   assert.equal(response.status, 422);
 });
+
+test('contrato: crea, ejecuta y consulta un workflow multiagente', async (t) => {
+  const server = createFullPlatformServer({ aiOrchestrator: mockOrchestrator() });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const register = await fetch(`${baseUrl}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'agent-workflow@test.local', password: 'Password2026!', displayName: 'Agent User' }) });
+  const { token } = await register.json();
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+  const create = await fetch(`${baseUrl}/api/agent-workflows`, { method: 'POST', headers, body: JSON.stringify({ goal: 'Crear aplicación de gestión de inventario', mode: 'automatic' }) });
+  assert.equal(create.status, 201);
+  const planned = await create.json();
+  assert.equal(planned.tasks.length, 6);
+  assert.equal(planned.status, 'draft');
+  const run = await fetch(`${baseUrl}/api/agent-workflows/${planned.id}/run`, { method: 'POST', headers });
+  assert.equal(run.status, 200);
+  const completed = await run.json();
+  assert.equal(completed.status, 'ready_for_approval');
+  assert.equal(completed.stateMachine.transitions.some((transition) => transition.to === 'validating'), true);
+  const read = await fetch(`${baseUrl}/api/agent-workflows/${planned.id}`, { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(read.status, 200);
+  assert.equal((await read.json()).organizationId, planned.organizationId);
+});

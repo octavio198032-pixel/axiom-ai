@@ -161,3 +161,8 @@ No uses credenciales reales en pruebas. No despliegues con el secreto de desarro
 ### Asistencia AI contextual del workspace
 
 El workspace expone `POST /api/workspace/assist` para conectar el archivo activo con el AI Model Gateway. Las acciones disponibles son `explain_code`, `review_security`, `suggest_fix`, `summarize_risk` y `ask_file`. La solicitud puede incluir `projectId`, `ast`, `sast`, `proposal` y `question`; el backend agrega ese contexto al prompt, aplica RBAC y presupuesto, y registra auditoría, costo, tokens, proveedor, modelo y fallback. El frontend muestra el resultado junto con el routing elegido sin exponer claves de proveedores.
+
+
+### Motor multiagente inicial
+
+AXIOM incluye una primera capa de `AgentOrchestrator` con registro de habilidades, registro de agentes especializados, grafo de tareas con dependencias, estados de workflow y ciclo de validación/reparación. El backend expone `POST /api/agent-workflows`, `GET /api/agent-workflows/:id` y `POST /api/agent-workflows/:id/run`. Los workflows se ejecutan con los modos `automatic`, `supervised` y `manual`; la ejecución usa adaptadores inyectables para mantener las pruebas sin llamadas reales a proveedores.

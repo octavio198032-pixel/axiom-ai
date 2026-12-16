@@ -13,6 +13,7 @@ import { config } from './src/app/config.mjs';
 import { validateWorkspaceFiles } from './src/shared/validation/input.mjs';
 import { RateLimiter } from './src/shared/security/rate-limiter.mjs';
 import { createAIOrchestrator } from './src/modules/ai-orchestration/index.mjs';
+import { AgentOrchestrator } from './src/modules/agent-orchestration/index.mjs';
 
 const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
 const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'dist');
@@ -49,6 +50,7 @@ export function createFullPlatformServer({
   allowedOrigins = ALLOWED_ORIGINS,
   authRateLimiter = new RateLimiter({ limit: 20, windowMs: 60_000 }),
   aiOrchestrator = createAIOrchestrator(),
+  agentOrchestrator = null,
 } = {}) {
   const proposalsStore = new Map();
   const aiOperationsStore = new Map();
@@ -56,6 +58,27 @@ export function createFullPlatformServer({
   const projectsStore = new Map();
   const notificationsStore = new Map();
   const auditLogStore = new Map();
+  const agentWorkflowsStore = new Map();
+  const effectiveAgentOrchestrator = agentOrchestrator ?? new AgentOrchestrator({
+    executor: async ({ workflow, task, agent }) => {
+      const result = await aiOrchestrator.execute({
+        task: `agent_${task.skill}`,
+        prompt: `Actúa como ${agent.id} para el workflow ${workflow.id}. Objetivo: ${workflow.goal}. Ejecuta la tarea: ${task.title}. Devuelve un resultado estructurado y no modifiques archivos fuera del alcance autorizado.`,
+        files: [],
+        requiredCapabilities: ['reasoning', 'code-analysis'],
+        maxCostUsd: workflow.limits.maxWorkflowCostUsd,
+      });
+      return { ...result, artifacts: result.artifacts ?? [], costUsd: result.usage?.estimatedCostUsd ?? 0 };
+    },
+  });
+
+  function serializeAgentWorkflow(workflow) {
+    return {
+      ...workflow,
+      tasks: workflow.tasks.list(),
+      stateMachine: { state: workflow.stateMachine.state, transitions: workflow.stateMachine.transitions },
+    };
+  }
 
   function getBudget(orgId) {
     if (!budgetsStore.has(orgId)) {
@@ -216,6 +239,29 @@ export function createFullPlatformServer({
       const orgId = claims.orgId;
       const userId = claims.userId;
       const orgRole = claims.orgRole;
+
+      const agentWorkflowMatch = path.match(/^\/api\/agent-workflows\/([^/]+)(?:\/run)?$/);
+      if (method === 'POST' && path === '/api/agent-workflows') {
+        if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para crear workflows multiagente' }, req);
+        const workflow = effectiveAgentOrchestrator.createWorkflow({ organizationId: orgId, projectId: body.projectId ?? 'default-project', goal: body.goal, mode: body.mode ?? 'automatic', limits: body.limits });
+        workflow.createdBy = userId;
+        agentWorkflowsStore.set(`${orgId}:${workflow.id}`, workflow);
+        addAuditEvent(orgId, { actorUserId: userId, action: 'agent.workflow.created', resourceId: workflow.id, projectId: workflow.projectId, metadata: { mode: workflow.mode, taskCount: workflow.tasks.list().length } });
+        return sendJson(res, 201, serializeAgentWorkflow(workflow), req);
+      }
+      if (agentWorkflowMatch && method === 'GET' && path === `/api/agent-workflows/${agentWorkflowMatch[1]}`) {
+        const workflow = agentWorkflowsStore.get(`${orgId}:${agentWorkflowMatch[1]}`);
+        if (!workflow) return sendJson(res, 404, { error: 'Workflow multiagente no encontrado' }, req);
+        return sendJson(res, 200, serializeAgentWorkflow(workflow), req);
+      }
+      if (agentWorkflowMatch && method === 'POST' && path === `/api/agent-workflows/${agentWorkflowMatch[1]}/run`) {
+        const workflow = agentWorkflowsStore.get(`${orgId}:${agentWorkflowMatch[1]}`);
+        if (!workflow) return sendJson(res, 404, { error: 'Workflow multiagente no encontrado' }, req);
+        if (workflow.mode === 'manual' && body.confirm !== true) return sendJson(res, 409, { error: 'El modo manual requiere confirmación explícita para ejecutar el workflow.' }, req);
+        const result = await effectiveAgentOrchestrator.run(workflow);
+        addAuditEvent(orgId, { actorUserId: userId, action: 'agent.workflow.executed', resourceId: workflow.id, projectId: workflow.projectId, metadata: { status: result.status, repairAttempts: result.repairAttempts } });
+        return sendJson(res, 200, serializeAgentWorkflow(result), req);
+      }
 
       if (method === 'POST' && path === '/api/workspace/assist') {
         if (!['owner', 'admin', 'developer'].includes(orgRole)) {

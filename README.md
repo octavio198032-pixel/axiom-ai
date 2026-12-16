@@ -47,6 +47,17 @@ npm run check
 npm start
 ```
 
+Las pruebas se pueden ejecutar por categoría, igual que en CI:
+
+```bash
+npm run test:unit
+npm run test:integration
+npm run test:contract
+npm run test:e2e
+```
+
+GitHub Actions inicia PostgreSQL 16, aplica `npm run db:migrate`, ejecuta todas las categorías y finalmente construye el frontend.
+
 En otra terminal puedes iniciar el frontend:
 
 ```bash

@@ -166,3 +166,23 @@ El workspace expone `POST /api/workspace/assist` para conectar el archivo activo
 ### Motor multiagente inicial
 
 AXIOM incluye una primera capa de `AgentOrchestrator` con registro de habilidades, registro de agentes especializados, grafo de tareas con dependencias, estados de workflow y ciclo de validación/reparación. El backend expone `POST /api/agent-workflows`, `GET /api/agent-workflows/:id` y `POST /api/agent-workflows/:id/run`. Los workflows se ejecutan con los modos `automatic`, `supervised` y `manual`; la ejecución usa adaptadores inyectables para mantener las pruebas sin llamadas reales a proveedores.
+
+### Acciones del frontend
+
+El panel **Workspace / Audit** incluye acciones para trabajar con el archivo activo desde la interfaz:
+
+- **Subir código**: abre el selector de archivos y carga el contenido de un archivo de texto en el editor. Se admiten `.js`, `.jsx`, `.mjs`, `.ts`, `.tsx`, `.json`, `.css`, `.html`, `.md` y `.txt`. La carga reemplaza el contenido actual, actualiza el nombre mostrado y limpia el análisis anterior para evitar mezclar resultados de versiones distintas.
+- **Descargar código**: descarga el contenido actual del editor usando el nombre del archivo cargado o `service.mjs` como nombre predeterminado.
+- **Descargar reporte**: exporta un archivo `axiom-workspace-report.json` con el nombre del archivo, la fecha de análisis y los resultados AST/SAST disponibles. El botón permanece deshabilitado hasta ejecutar **Analizar código**.
+- **Restaurar ejemplo**: recupera el archivo de demostración inicial y elimina los resultados de análisis y asistencia anteriores.
+- **Analizar código**: envía el archivo activo a `POST /api/workspace/analyze` para obtener el grafo AST aproximado, hallazgos SAST y la información de dependencias disponible.
+
+Las descargas se generan localmente en el navegador; no suben archivos a un almacenamiento externo. El contenido se envía al backend únicamente al usar **Analizar código** o una acción del **AI Workspace Copilot**.
+
+El panel **Agentes / Agent Control** incluye acciones operativas adicionales:
+
+- **Iniciar ejecución**: ejecuta el workflow actual respetando el modo seleccionado y la confirmación requerida por el modo `manual`.
+- **Actualizar**: solicita el estado actual mediante `GET /api/agent-workflows/:id`, útil para sincronizar manualmente el progreso.
+- **Exportar**: descarga el estado visible del workflow como `axiom-workflow-<id>.json`, incluyendo tareas, estados, auditoría, validaciones, reparaciones, artefactos y costo registrado.
+
+Estas acciones no permiten saltar las políticas del backend: autenticación, RBAC, límites de costo, validación independiente y controles de aprobación continúan aplicándose en los endpoints protegidos.

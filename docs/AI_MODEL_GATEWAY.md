@@ -196,3 +196,10 @@ La regla de producto es: **el usuario solicita una tarea de ingeniería; AXIOM d
 - [Anthropic Messages API](https://docs.anthropic.com/en/api/messages)
 - [OpenAI Chat Completions API](https://developers.openai.com/api/reference/chat-completions/overview/)
 - [Google Gemini generateContent](https://ai.google.dev/api/generate-content)
+
+
+## Asistencia contextual del workspace
+
+El endpoint `POST /api/workspace/assist` conecta el archivo activo y los resultados del análisis con el Gateway. El cliente envía una acción (`explain_code`, `review_security`, `suggest_fix`, `summarize_risk` o `ask_file`), archivos y opcionalmente `ast`, `sast`, `proposal`, `projectId` y `question`. El backend crea una operación aislada por organización, compone instrucciones específicas de la acción y ejecuta el mismo `AIOrchestrator` que el Centro AI.
+
+La respuesta mantiene el contrato normalizado e incluye `text`, `provider`, `model`, `usage` y `routing`. El frontend muestra routing automático, fallback, tokens y costo, mientras que las credenciales permanecen exclusivamente en backend. Las pruebas deben inyectar un orquestador mockeado; nunca se invocan Claude, GPT o Gemini reales durante CI.

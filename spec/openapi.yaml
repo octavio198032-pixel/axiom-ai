@@ -33,6 +33,46 @@ paths:
           description: Análisis generado
         '401':
           description: Autenticación requerida
+  /api/workspace/assist:
+    post:
+      summary: Asistir sobre código y contexto AST/SAST del workspace
+      description: Ejecuta acciones de explicación, revisión, corrección, resumen o preguntas mediante routing automático y políticas de organización.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, files]
+              properties:
+                action:
+                  type: string
+                  enum: [explain_code, review_security, suggest_fix, summarize_risk, ask_file]
+                projectId:
+                  type: string
+                question:
+                  type: string
+                files:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/WorkspaceFile'
+                ast:
+                  type: object
+                sast:
+                  type: object
+                proposal:
+                  type: object
+      responses:
+        '200':
+          description: Respuesta con proveedor, modelo, tokens, costo y routing
+        '402':
+          description: La operación supera la política de costo
+        '403':
+          description: Rol insuficiente
+        '422':
+          description: Acción o archivos inválidos
   /api/ai/operations:
     post:
       summary: Ejecutar una operación con selección automática de modelo
@@ -131,6 +171,15 @@ paths:
         '200':
           description: Progreso
 components:
+  schemas:
+    WorkspaceFile:
+      type: object
+      required: [path, content]
+      properties:
+        path:
+          type: string
+        content:
+          type: string
   securitySchemes:
     bearerAuth:
       type: http

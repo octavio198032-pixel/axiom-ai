@@ -217,6 +217,67 @@ export function createFullPlatformServer({
       const userId = claims.userId;
       const orgRole = claims.orgRole;
 
+      if (method === 'POST' && path === '/api/workspace/assist') {
+        if (!['owner', 'admin', 'developer'].includes(orgRole)) {
+          return sendJson(res, 403, { error: activeLang === 'en' ? 'Insufficient role for workspace AI assistance' : 'Rol insuficiente para asistencia AI del workspace' }, req);
+        }
+        const allowedActions = ['explain_code', 'review_security', 'suggest_fix', 'summarize_risk', 'ask_file'];
+        const action = String(body.action ?? 'ask_file');
+        if (!allowedActions.includes(action)) {
+          return sendJson(res, 422, { error: activeLang === 'en' ? 'Unsupported workspace AI action' : 'Acción AI de workspace no soportada', allowedActions }, req);
+        }
+        const files = validateWorkspaceFiles(body.files ?? []);
+        if (!files.length) return sendJson(res, 422, { error: activeLang === 'en' ? 'At least one workspace file is required' : 'Se requiere al menos un archivo del workspace' }, req);
+        const project = ensureProject(orgId, body.projectId ?? 'default-project');
+        const budget = getBudget(orgId);
+        const requestedBudget = Number(body.maxCostUsd ?? budget.maxOperationCostUsd);
+        if (requestedBudget > budget.maxOperationCostUsd) {
+          return sendJson(res, 402, { error: activeLang === 'en' ? 'Operation exceeds organization max cost' : 'La operación supera el costo máximo de la organización', budget }, req);
+        }
+        const actionPrompts = {
+          explain_code: 'Explica el código seleccionado con foco en flujo, dependencias, riesgos y decisiones de diseño. Responde en español si el contexto está en español.',
+          review_security: 'Revisa la seguridad del código y contrasta cada conclusión con los hallazgos SAST proporcionados. Prioriza riesgos accionables y evita inventar vulnerabilidades.',
+          suggest_fix: 'Propón una corrección segura y mínima para los hallazgos. Incluye un parche o fragmento concreto, supuestos, pruebas recomendadas y posibles regresiones.',
+          summarize_risk: 'Resume el riesgo técnico y de seguridad del workspace para una persona responsable de aprobar cambios. Ordena por severidad, evidencia e impacto.',
+          ask_file: String(body.question ?? 'Responde preguntas sobre el archivo y cita las partes relevantes del contexto proporcionado.'),
+        };
+        const context = {
+          action,
+          question: body.question ?? null,
+          projectId: project.id,
+          ast: body.ast ?? null,
+          sast: body.sast ?? body.findings ?? null,
+          proposal: body.proposal ?? null,
+        };
+        const operationId = crypto.randomUUID();
+        const operation = { operationId, orgId, userId, projectId: project.id, task: `workspace_${action}`, action, status: 'running', createdAt: new Date().toISOString() };
+        aiOperationsStore.set(operationId, operation);
+        addAuditEvent(orgId, { actorUserId: userId, action: 'workspace.ai.started', resourceId: operationId, projectId: project.id, metadata: { workspaceAction: action } });
+        try {
+          const result = await aiOrchestrator.execute({
+            operationId,
+            task: operation.task,
+            prompt: `${actionPrompts[action]}\n\nContexto estructurado del workspace:\n${JSON.stringify(context)}\n\nUsa únicamente los archivos siguientes como fuente técnica.`,
+            files,
+            projectId: project.id,
+            maxCostUsd: requestedBudget,
+            requiredCapabilities: ['code-analysis'],
+          });
+          const completed = { ...operation, ...result, status: 'completed', completedAt: new Date().toISOString(), context: { action, projectId: project.id } };
+          aiOperationsStore.set(operationId, completed);
+          addAuditEvent(orgId, { actorUserId: userId, action: 'workspace.ai.completed', resourceId: operationId, projectId: project.id, metadata: { workspaceAction: action, provider: completed.provider, model: completed.model, costUsd: completed.usage?.estimatedCostUsd ?? 0 } });
+          if (Number(completed.usage?.estimatedCostUsd ?? 0) >= budget.requireApprovalAboveUsd) addNotification(orgId, { type: 'cost_threshold', severity: 'warning', title: 'Asistencia AI de alto costo', message: `La acción ${action} superó el umbral de aprobación.` });
+          if (completed.routing?.fallbackUsed) addNotification(orgId, { type: 'ai_fallback', severity: 'info', title: 'Fallback de proveedor activado', message: `La acción ${action} continuó con ${completed.routing.selectedProvider}.` });
+          return sendJson(res, 200, completed, req);
+        } catch (error) {
+          const failed = { ...operation, status: 'failed', error: error.message, failedAt: new Date().toISOString() };
+          aiOperationsStore.set(operationId, failed);
+          addAuditEvent(orgId, { actorUserId: userId, action: 'workspace.ai.failed', resourceId: operationId, projectId: project.id, metadata: { workspaceAction: action, error: error.message } });
+          addNotification(orgId, { type: 'ai_failure', severity: 'error', title: 'Asistencia AI fallida', message: error.message });
+          return sendJson(res, error.statusCode ?? 502, failed, req);
+        }
+      }
+
       if (method === 'POST' && path === '/api/ai/operations') {
         if (!['owner', 'admin', 'developer'].includes(orgRole)) {
           return sendJson(res, 403, { error: activeLang === 'en' ? 'Insufficient role for AI operations' : 'Rol insuficiente para operaciones de IA' }, req);

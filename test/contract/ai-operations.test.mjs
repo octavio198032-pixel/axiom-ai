@@ -92,3 +92,40 @@ test('contrato: organización obtiene presupuesto, proyectos, alertas y onboardi
   assert.equal(onboarding.status, 200);
   assert.equal((await onboarding.json()).next, 'run_first_audit');
 });
+
+test('contrato: workspace assist envía contexto al Gateway y devuelve routing', async (t) => {
+  let received;
+  const orchestrator = {
+    async execute(request) {
+      received = request;
+      return { operationId: request.operationId, provider: 'anthropic', model: 'claude-test', text: 'revisión simulada', usage: { inputTokens: 21, outputTokens: 9, estimatedCostUsd: 0.02 }, routing: { selectionMode: 'automatic', complexity: 'medium', fallbackUsed: true, selectedProvider: 'anthropic' } };
+    },
+  };
+  const server = createFullPlatformServer({ aiOrchestrator: orchestrator });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const register = await fetch(`${baseUrl}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'workspace-assist@test.local', password: 'Password2026!', displayName: 'Workspace User' }) });
+  const { token } = await register.json();
+  const response = await fetch(`${baseUrl}/api/workspace/assist`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'review_security', projectId: 'secure-project', files: [{ path: 'src/service.js', content: 'export const value = 1;' }], ast: { nodeCount: 4 }, sast: { findings: [{ rule: 'demo' }] } }) });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.action, 'review_security');
+  assert.equal(result.provider, 'anthropic');
+  assert.equal(result.routing.fallbackUsed, true);
+  assert.equal(received.files[0].path, 'src/service.js');
+  assert.match(received.prompt, /review_security/);
+  assert.match(received.prompt, /nodeCount/);
+});
+
+test('contrato: workspace assist rechaza acciones desconocidas', async (t) => {
+  const server = createFullPlatformServer({ aiOrchestrator: mockOrchestrator() });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const register = await fetch(`http://127.0.0.1:${port}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'workspace-invalid@test.local', password: 'Password2026!', displayName: 'Workspace User' }) });
+  const { token } = await register.json();
+  const response = await fetch(`http://127.0.0.1:${port}/api/workspace/assist`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'delete_everything', files: [{ path: 'src/a.js', content: 'export const a = 1;' }] }) });
+  assert.equal(response.status, 422);
+});

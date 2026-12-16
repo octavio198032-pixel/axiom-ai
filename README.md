@@ -156,3 +156,8 @@ HEALTHCHECK_URL=http://127.0.0.1:3000 npm run healthcheck
 ## Seguridad
 
 No uses credenciales reales en pruebas. No despliegues con el secreto de desarrollo. No expongas el servidor directamente a Internet hasta completar los controles pendientes.
+
+
+### Asistencia AI contextual del workspace
+
+El workspace expone `POST /api/workspace/assist` para conectar el archivo activo con el AI Model Gateway. Las acciones disponibles son `explain_code`, `review_security`, `suggest_fix`, `summarize_risk` y `ask_file`. La solicitud puede incluir `projectId`, `ast`, `sast`, `proposal` y `question`; el backend agrega ese contexto al prompt, aplica RBAC y presupuesto, y registra auditoría, costo, tokens, proveedor, modelo y fallback. El frontend muestra el resultado junto con el routing elegido sin exponer claves de proveedores.

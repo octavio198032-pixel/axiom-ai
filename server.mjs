@@ -8,6 +8,7 @@ import { SnapshotBranchService } from './services/sandbox/snapshot-branch-servic
 import { CreditLedgerService } from './services/governance/credit-ledger-service.mjs';
 import { config } from './src/app/config.mjs';
 import { validateWorkspaceFiles } from './src/shared/validation/input.mjs';
+import { RateLimiter } from './src/shared/security/rate-limiter.mjs';
 
 const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
 
@@ -18,10 +19,11 @@ export function createFullPlatformServer({
   creditLedger = new CreditLedgerService(),
   sessionSecret = SESSION_SECRET,
   allowedOrigins = ALLOWED_ORIGINS,
+  authRateLimiter = new RateLimiter({ limit: 20, windowMs: 60_000 }),
 } = {}) {
   const proposalsStore = new Map();
 
-  function sendJson(res, statusCode, data, req = null) {
+  function sendJson(res, statusCode, data, req = null, extraHeaders = {}) {
     const origin = req?.headers?.origin;
     const corsOrigin = origin && allowedOrigins.includes(origin) ? origin : null;
     const headers = {
@@ -31,6 +33,7 @@ export function createFullPlatformServer({
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-store',
+      ...extraHeaders,
     };
     if (corsOrigin) headers['Access-Control-Allow-Origin'] = corsOrigin;
     res.writeHead(statusCode, headers);
@@ -67,11 +70,21 @@ export function createFullPlatformServer({
     if (req.method === 'OPTIONS') return sendJson(res, 204, {}, req);
 
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
-    const path = url.pathname;
-    const method = req.method ?? 'GET';
-    const lang = req.headers['x-lang'] === 'en' ? 'en' : 'es';
+      const path = url.pathname;
+      const method = req.method ?? 'GET';
+      const lang = req.headers['x-lang'] === 'en' ? 'en' : 'es';
 
-    try {
+      if (method === 'POST' && ['/api/auth/register', '/api/auth/login'].includes(path)) {
+        const clientKey = req.socket.remoteAddress ?? 'unknown-client';
+        const rate = authRateLimiter.check(clientKey);
+        if (!rate.allowed) {
+          return sendJson(res, 429, {
+            error: lang === 'en' ? 'Too many authentication attempts' : 'Demasiados intentos de autenticación',
+          }, req, { 'Retry-After': String(rate.retryAfterSeconds) });
+        }
+      }
+
+      try {
       if (method === 'GET' && path === '/health') {
         return sendJson(res, 200, { status: 'ok', lang, timestamp: new Date().toISOString() }, req);
       }

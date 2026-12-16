@@ -85,6 +85,26 @@ critical -> modelo fuerte + compuerta de seguridad + revisión humana
 
 El costo nunca debe ser el único criterio. La decisión debe respetar capacidades, disponibilidad, privacidad, residencia de datos, latencia, carga y presupuesto.
 
+## Perfil inicial recomendado por roles
+
+La propuesta inicial se implementa como un perfil declarativo en `gateway-role-profiles.mjs`. La interfaz de usuario puede mostrar nombres funcionales como “cerebro principal” o “programador principal”, mientras que el Gateway resuelve cada rol contra el catálogo real y registra el fallback utilizado.
+
+| Rol | Selección solicitada | Configuración inicial segura | Estado |
+|---|---|---|---|
+| Cerebro principal | GPT-6 Astra | `openai/gpt-4.1` | Activo como fallback hasta registrar el modelo solicitado |
+| Programador principal | Claude Sonnet | `anthropic/claude-3-7-sonnet-latest` | Activo |
+| Especialista de arquitectura | Claude Opus | Claude Sonnet | Fallback explícito |
+| Segundo razonador | Gemini | `google/gemini-2.5-pro` | Activo |
+| Analizador visual | Gemini | Requiere entrada multimodal | Planificado |
+| Investigación web | Perplexity | Requiere conector y secreto | Planificado |
+| Extracción web | Firecrawl | Requiere conector y límites de dominio | Planificado |
+| Generación de imágenes | GPT Image | Requiere adaptador de imágenes y presupuesto separado | Planificado |
+| Enrutamiento | OpenRouter + adaptadores propios | Router interno de AXIOM | OpenRouter planificado |
+
+Los nombres solicitados que no estén en `MODEL_CATALOG` no se activan automáticamente ni se presentan como disponibles. El perfil expone `configured`, `configuredModel` y `available` para que el backend y el frontend distingan entre activo, fallback y planificado. Esto evita que una etiqueta de producto provoque llamadas a un modelo inexistente o a un proveedor sin credenciales.
+
+Los conectores externos deben incorporarse mediante el contrato común de proveedores, con health check, timeout, rate limit, circuit breaker, presupuesto, redacción de datos y adaptadores mockeados para CI. Las claves nunca se guardan en el perfil ni se envían al frontend.
+
 ## Integración con módulos existentes
 
 | Módulo | Responsabilidad |

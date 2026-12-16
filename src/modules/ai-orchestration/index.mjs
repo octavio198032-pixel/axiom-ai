@@ -10,6 +10,7 @@ export { analyzeComplexity } from './domain/complexity-analyzer.mjs';
 export { MODEL_CATALOG, findModel } from './domain/model-catalog.mjs';
 export { LLMProvider, LLMProviderError } from './domain/llm-provider.mjs';
 export { estimateModelCost, scoreCandidate, selectCandidate } from './domain/routing-policy.mjs';
+export { INITIAL_GATEWAY_ROLE_PROFILE, getInitialGatewayRoleProfile } from './domain/gateway-role-profiles.mjs';
 export { AnthropicProvider } from './infrastructure/anthropic-provider.mjs';
 export { GoogleProvider } from './infrastructure/google-provider.mjs';
 export { OpenAIProvider } from './infrastructure/openai-provider.mjs';

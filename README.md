@@ -121,6 +121,7 @@ El dashboard también incluye vistas de proyectos, alertas, onboarding y presupu
 - `.dockerignore`: evita enviar secretos, dependencias y builds previos al builder.
 - `index.html`, `src/main.jsx` y `vite.config.js`: entrada y pipeline de build del frontend React.
 - `docs/AI_MODEL_GATEWAY.md`: arquitectura para seleccionar Claude, GPT, Gemini y futuros proveedores automáticamente.
+- `src/modules/ai-orchestration/domain/gateway-role-profiles.mjs`: perfil inicial por roles, fallbacks y conectores planificados del Gateway.
 
 ## Persistencia PostgreSQL
 
@@ -133,6 +134,8 @@ DATABASE_URL=postgres://usuario:password@localhost:5432/axiom npm run db:migrate
 La ausencia de `DATABASE_URL` mantiene el modo de prototipo en memoria; no se intenta abrir una conexión accidentalmente.
 
 El despliegue continuo a staging requiere configurar el Environment `staging` y sus secretos SSH/GHCR; consulta [`docs/CD_STAGING.md`](docs/CD_STAGING.md).
+
+El Gateway también incluye un perfil inicial por roles: cerebro principal, programador, arquitectura, segundo razonador, análisis visual, investigación web, extracción web, imágenes y enrutamiento. Solo se activan modelos presentes en el catálogo; Perplexity, Firecrawl, GPT Image y OpenRouter permanecen planificados hasta contar con adaptadores, health checks, secretos y pruebas mockeadas. Claude Opus, GPT-6 Astra y otras etiquetas futuras se representan como intención de producto con un fallback explícito, no como modelos disponibles sin verificación.
 
 Para verificar que una instancia ya iniciada responde correctamente:
 

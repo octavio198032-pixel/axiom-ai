@@ -103,6 +103,9 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `test/unit/`, `test/integration/`, `test/contract/`: pruebas separadas por responsabilidad.
 - `spec/openapi.yaml`: contrato HTTP mínimo.
 - `.github/workflows/ci.yml`: instalación, pruebas y validación automática en GitHub Actions.
+- `.github/workflows/cd-staging.yml`: build de imagen y despliegue continuo a staging.
+- `Dockerfile`: imagen multi-stage con frontend React y backend Node.js.
+- `.dockerignore`: evita enviar secretos, dependencias y builds previos al builder.
 - `index.html`, `src/main.jsx` y `vite.config.js`: entrada y pipeline de build del frontend React.
 
 ## Persistencia PostgreSQL
@@ -114,6 +117,8 @@ DATABASE_URL=postgres://usuario:password@localhost:5432/axiom npm run db:migrate
 ```
 
 La ausencia de `DATABASE_URL` mantiene el modo de prototipo en memoria; no se intenta abrir una conexión accidentalmente.
+
+El despliegue continuo a staging requiere configurar el Environment `staging` y sus secretos SSH/GHCR; consulta [`docs/CD_STAGING.md`](docs/CD_STAGING.md).
 
 Para verificar que una instancia ya iniciada responde correctamente:
 

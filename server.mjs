@@ -1,6 +1,9 @@
 // server.mjs
 import http from 'node:http';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { AuthTeamService, verifySessionToken } from './services/auth/auth-team-service.mjs';
 import { buildProjectAstGraph } from './services/ast/ast-graph-builder.mjs';
 import { SastScannerService } from './services/security/sast-scanner.mjs';
@@ -11,6 +14,30 @@ import { validateWorkspaceFiles } from './src/shared/validation/input.mjs';
 import { RateLimiter } from './src/shared/security/rate-limiter.mjs';
 
 const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
+const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'dist');
+
+function serveFrontend(req, res) {
+  if (req.method !== 'GET' || req.url?.startsWith('/api/') || req.url === '/health') return false;
+  const requestedPath = new URL(req.url ?? '/', 'http://localhost').pathname;
+  const relativePath = requestedPath === '/' ? 'index.html' : requestedPath.slice(1);
+  const candidate = path.resolve(DIST_DIR, relativePath);
+  const isInsideDist = candidate === DIST_DIR || candidate.startsWith(`${DIST_DIR}${path.sep}`);
+  const filePath = isInsideDist && fs.existsSync(candidate) && fs.statSync(candidate).isFile()
+    ? candidate
+    : path.join(DIST_DIR, 'index.html');
+  if (!fs.existsSync(filePath)) return false;
+
+  const contentTypes = {
+    '.css': 'text/css; charset=utf-8',
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+  };
+  res.writeHead(200, { 'Content-Type': contentTypes[path.extname(filePath)] ?? 'application/octet-stream' });
+  res.end(fs.readFileSync(filePath));
+  return true;
+}
 
 export function createFullPlatformServer({
   authTeamService = new AuthTeamService({ sessionSecret: SESSION_SECRET }),
@@ -88,6 +115,8 @@ export function createFullPlatformServer({
       if (method === 'GET' && path === '/health') {
         return sendJson(res, 200, { status: 'ok', lang, timestamp: new Date().toISOString() }, req);
       }
+
+      if (serveFrontend(req, res)) return;
 
       const body = ['POST', 'PUT', 'PATCH'].includes(method) ? await readJson(req) : {};
       const activeLang = body.lang === 'en' || body.lang === 'es' ? body.lang : lang;

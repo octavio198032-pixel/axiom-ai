@@ -33,6 +33,34 @@ paths:
           description: Análisis generado
         '401':
           description: Autenticación requerida
+  /api/ai/operations:
+    post:
+      summary: Ejecutar una operación con selección automática de modelo
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Operación completada
+        '403':
+          description: Rol insuficiente
+        '422':
+          description: Solicitud inválida
+  /api/ai/operations/{operationId}:
+    get:
+      summary: Consultar una operación AI de la organización actual
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Operación encontrada
+        '404':
+          description: Operación no encontrada
 components:
   securitySchemes:
     bearerAuth:

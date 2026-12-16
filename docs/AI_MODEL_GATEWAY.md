@@ -190,3 +190,9 @@ Añadir Claude, GPT y Gemini con capacidades declaradas, políticas por organiza
 Conectar el gateway con workspace, compuertas de seguridad, sandbox y gobernanza. Exponer operaciones desde el frontend con estado de progreso, proveedor seleccionado y consumo.
 
 La regla de producto es: **el usuario solicita una tarea de ingeniería; AXIOM decide el modelo permitido que mejor la resuelve dentro de la política, el riesgo y el presupuesto**.
+
+## Referencias de integración
+
+- [Anthropic Messages API](https://docs.anthropic.com/en/api/messages)
+- [OpenAI Chat Completions API](https://developers.openai.com/api/reference/chat-completions/overview/)
+- [Google Gemini generateContent](https://ai.google.dev/api/generate-content)

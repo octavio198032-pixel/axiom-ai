@@ -12,6 +12,7 @@ import { CreditLedgerService } from './services/governance/credit-ledger-service
 import { config } from './src/app/config.mjs';
 import { validateWorkspaceFiles } from './src/shared/validation/input.mjs';
 import { RateLimiter } from './src/shared/security/rate-limiter.mjs';
+import { createAIOrchestrator } from './src/modules/ai-orchestration/index.mjs';
 
 const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
 const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'dist');
@@ -47,8 +48,10 @@ export function createFullPlatformServer({
   sessionSecret = SESSION_SECRET,
   allowedOrigins = ALLOWED_ORIGINS,
   authRateLimiter = new RateLimiter({ limit: 20, windowMs: 60_000 }),
+  aiOrchestrator = createAIOrchestrator(),
 } = {}) {
   const proposalsStore = new Map();
+  const aiOperationsStore = new Map();
 
   function sendJson(res, statusCode, data, req = null, extraHeaders = {}) {
     const origin = req?.headers?.origin;
@@ -162,6 +165,47 @@ export function createFullPlatformServer({
       const orgId = claims.orgId;
       const userId = claims.userId;
       const orgRole = claims.orgRole;
+
+      if (method === 'POST' && path === '/api/ai/operations') {
+        if (!['owner', 'admin', 'developer'].includes(orgRole)) {
+          return sendJson(res, 403, { error: activeLang === 'en' ? 'Insufficient role for AI operations' : 'Rol insuficiente para operaciones de IA' }, req);
+        }
+        const files = body.files === undefined ? undefined : validateWorkspaceFiles(body.files);
+        if (!files && !Array.isArray(body.messages)) {
+          return sendJson(res, 422, { error: activeLang === 'en' ? 'messages or files are required' : 'Se requiere messages o files' }, req);
+        }
+        const operationId = crypto.randomUUID();
+        const operation = {
+          operationId,
+          orgId,
+          userId,
+          task: String(body.task ?? 'general'),
+          status: 'running',
+          createdAt: new Date().toISOString(),
+        };
+        aiOperationsStore.set(operationId, operation);
+        try {
+          const result = await aiOrchestrator.execute({
+            ...body,
+            operationId,
+            ...(files ? { files } : {}),
+          });
+          const completed = { ...operation, ...result, status: 'completed', completedAt: new Date().toISOString() };
+          aiOperationsStore.set(operationId, completed);
+          return sendJson(res, 200, completed, req);
+        } catch (error) {
+          const failed = { ...operation, status: 'failed', error: error.message, failedAt: new Date().toISOString() };
+          aiOperationsStore.set(operationId, failed);
+          return sendJson(res, error.statusCode ?? 502, failed, req);
+        }
+      }
+
+      const aiOperationMatch = path.match(/^\/api\/ai\/operations\/([^/]+)$/);
+      if (method === 'GET' && aiOperationMatch) {
+        const operation = aiOperationsStore.get(aiOperationMatch[1]);
+        if (!operation || operation.orgId !== orgId) return sendJson(res, 404, { error: 'Operación no encontrada' }, req);
+        return sendJson(res, 200, operation, req);
+      }
 
       if (!orgId) {
         return sendJson(res, 401, {

@@ -90,6 +90,8 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `POST /api/projects/:id/rollback` (autenticado y rol permitido)
 - `GET|POST /api/projects/:id/members`
 - `GET /api/credits` (autenticado)
+- `POST /api/ai/operations` (autenticado y rol permitido)
+- `GET /api/ai/operations/:id` (autenticado y aislado por organización)
 
 ## Estructura modular
 

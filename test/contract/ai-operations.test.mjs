@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createFullPlatformServer } from '../../server.mjs';
+
+function mockOrchestrator() {
+  return {
+    async execute(request) {
+      return {
+        operationId: request.operationId,
+        provider: 'openai',
+        model: 'gpt-test',
+        text: 'resultado simulado',
+        usage: { inputTokens: 10, outputTokens: 5, estimatedCostUsd: 0.01 },
+        routing: { selectionMode: 'automatic', complexity: 'simple', fallbackUsed: false },
+      };
+    },
+  };
+}
+
+test('contrato: crea y consulta una operación AI autenticada', async (t) => {
+  const server = createFullPlatformServer({ aiOrchestrator: mockOrchestrator() });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const register = await fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'ai-operation@test.local', password: 'Password2026!', displayName: 'AI User' }),
+  });
+  const { token } = await register.json();
+  const response = await fetch(`${baseUrl}/api/ai/operations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ task: 'analyze_code', files: [{ path: 'src/a.js', content: 'export const a = 1;' }] }),
+  });
+  assert.equal(response.status, 200);
+  const operation = await response.json();
+  assert.equal(operation.status, 'completed');
+  assert.equal(operation.provider, 'openai');
+  assert.equal(operation.usage.estimatedCostUsd, 0.01);
+
+  const read = await fetch(`${baseUrl}/api/ai/operations/${operation.operationId}`, { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(read.status, 200);
+  assert.equal((await read.json()).operationId, operation.operationId);
+});
+
+test('contrato: AI rechaza petición sin mensajes ni archivos', async (t) => {
+  const server = createFullPlatformServer({ aiOrchestrator: mockOrchestrator() });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const register = await fetch(`http://127.0.0.1:${port}/api/auth/register`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'ai-invalid@test.local', password: 'Password2026!', displayName: 'AI User' }),
+  });
+  const { token } = await register.json();
+  const response = await fetch(`http://127.0.0.1:${port}/api/ai/operations`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: '{}',
+  });
+  assert.equal(response.status, 422);
+});

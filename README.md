@@ -107,6 +107,7 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `Dockerfile`: imagen multi-stage con frontend React y backend Node.js.
 - `.dockerignore`: evita enviar secretos, dependencias y builds previos al builder.
 - `index.html`, `src/main.jsx` y `vite.config.js`: entrada y pipeline de build del frontend React.
+- `docs/AI_MODEL_GATEWAY.md`: arquitectura para seleccionar Claude, GPT, Gemini y futuros proveedores automáticamente.
 
 ## Persistencia PostgreSQL
 

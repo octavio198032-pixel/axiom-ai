@@ -81,6 +81,8 @@ export class AuthTeamService {
     password,
     displayName,
     orgId,
+    organizationName = null,
+    createOrganization = false,
     preferredLang = 'es',
     lang = 'es',
   }) {
@@ -144,6 +146,15 @@ export class AuthTeamService {
     try {
       await client.query('BEGIN');
       await client.query(`SELECT set_config('app.current_org_id', $1, true)`, [orgId]);
+
+      if (createOrganization) {
+        await client.query(
+          `INSERT INTO organizations (id, name)
+           VALUES ($1, $2)
+           ON CONFLICT (id) DO NOTHING`,
+          [orgId, organizationName || cleanName],
+        );
+      }
 
       const pHash = hashPassword(password);
       const { rows } = await client.query(

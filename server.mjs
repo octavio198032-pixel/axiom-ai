@@ -10,6 +10,7 @@ import { SastScannerService } from './services/security/sast-scanner.mjs';
 import { SnapshotBranchService } from './services/sandbox/snapshot-branch-service.mjs';
 import { CreditLedgerService } from './services/governance/credit-ledger-service.mjs';
 import { config } from './src/app/config.mjs';
+import { createDatabasePool } from './src/app/database.mjs';
 import { validateWorkspaceFiles } from './src/shared/validation/input.mjs';
 import { RateLimiter } from './src/shared/security/rate-limiter.mjs';
 import { AIAdministrator, CapabilityDiscoveryManager, createAIOrchestrator } from './src/modules/ai-orchestration/index.mjs';
@@ -17,6 +18,38 @@ import { AgentOrchestrator } from './src/modules/agent-orchestration/index.mjs';
 
 const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
 const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'dist');
+
+function publicAIResult(result = {}) {
+  return {
+    text: String(result.text ?? ''),
+    provider: result.provider ?? null,
+    model: result.model ?? null,
+    usage: {
+      inputTokens: Number(result.usage?.inputTokens ?? result.usage?.prompt_tokens ?? 0),
+      outputTokens: Number(result.usage?.outputTokens ?? result.usage?.completion_tokens ?? 0),
+      estimatedCostUsd: Number(result.usage?.estimatedCostUsd ?? 0),
+    },
+    routing: {
+      selectionMode: result.routing?.selectionMode ?? 'automatic',
+      fallbackUsed: Boolean(result.routing?.fallbackUsed),
+    },
+  };
+}
+
+function publicAIError(error, lang = 'es') {
+  if (lang === 'en') return 'The AI operation could not be completed. Please try again.';
+  return 'No se pudo completar la operación de IA. Intenta nuevamente.';
+}
+
+function publicHttpError(error, lang = 'es') {
+  if (error?.statusCode === 401) return lang === 'en' ? 'Authentication required.' : 'Se requiere autenticación.';
+  if (error?.statusCode === 403) return lang === 'en' ? 'You do not have permission for this action.' : 'No tienes permisos para realizar esta acción.';
+  if (error?.statusCode === 404) return lang === 'en' ? 'Resource not found.' : 'Recurso no encontrado.';
+  if (error?.statusCode === 409) return lang === 'en' ? 'The operation cannot be performed in its current state.' : 'La operación no puede ejecutarse en su estado actual.';
+  if (error?.statusCode === 422) return lang === 'en' ? 'The request contains invalid data.' : 'La solicitud contiene datos inválidos.';
+  if (error?.statusCode === 429) return lang === 'en' ? 'Too many requests. Try again shortly.' : 'Demasiadas solicitudes. Intenta nuevamente en unos momentos.';
+  return lang === 'en' ? 'The operation could not be completed.' : 'No se pudo completar la operación.';
+}
 
 function serveFrontend(req, res) {
   if (req.method !== 'GET' || req.url?.startsWith('/api/') || req.url === '/health') return false;
@@ -42,7 +75,8 @@ function serveFrontend(req, res) {
 }
 
 export function createFullPlatformServer({
-  authTeamService = new AuthTeamService({ sessionSecret: SESSION_SECRET }),
+  pool = createDatabasePool(),
+  authTeamService = null,
   sastScanner = new SastScannerService(),
   snapshotService = new SnapshotBranchService(),
   creditLedger = new CreditLedgerService(),
@@ -54,6 +88,7 @@ export function createFullPlatformServer({
   capabilityDiscovery = null,
   agentOrchestrator = null,
 } = {}) {
+  authTeamService ??= new AuthTeamService({ pool, sessionSecret: SESSION_SECRET });
   const proposalsStore = new Map();
   const aiOperationsStore = new Map();
   const budgetsStore = new Map();
@@ -138,7 +173,7 @@ export function createFullPlatformServer({
       'Content-Type': 'application/json; charset=utf-8',
       'Vary': 'Origin',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-lang',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-store',
       ...extraHeaders,
@@ -174,7 +209,7 @@ export function createFullPlatformServer({
     });
   }
 
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') return sendJson(res, 204, {}, req);
 
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
@@ -209,6 +244,8 @@ export function createFullPlatformServer({
           password: body.password,
           displayName: body.displayName,
           orgId: body.orgId ?? crypto.randomUUID(),
+          organizationName: body.organizationName ?? body.displayName ?? body.email,
+          createOrganization: !body.orgId,
           preferredLang: activeLang,
           lang: activeLang,
         });
@@ -339,18 +376,19 @@ export function createFullPlatformServer({
             maxCostUsd: requestedBudget,
             requiredCapabilities: ['code-analysis'],
           });
-          const completed = { ...operation, ...result, status: 'completed', completedAt: new Date().toISOString(), context: { action, projectId: project.id } };
+          const safeResult = publicAIResult(result);
+          const completed = { ...operation, ...safeResult, status: 'completed', completedAt: new Date().toISOString(), context: { action, projectId: project.id } };
           aiOperationsStore.set(operationId, completed);
           addAuditEvent(orgId, { actorUserId: userId, action: 'workspace.ai.completed', resourceId: operationId, projectId: project.id, metadata: { workspaceAction: action, provider: completed.provider, model: completed.model, costUsd: completed.usage?.estimatedCostUsd ?? 0 } });
           if (Number(completed.usage?.estimatedCostUsd ?? 0) >= budget.requireApprovalAboveUsd) addNotification(orgId, { type: 'cost_threshold', severity: 'warning', title: 'Asistencia AI de alto costo', message: `La acción ${action} superó el umbral de aprobación.` });
           if (completed.routing?.fallbackUsed) addNotification(orgId, { type: 'ai_fallback', severity: 'info', title: 'Fallback de proveedor activado', message: `La acción ${action} continuó con ${completed.routing.selectedProvider}.` });
           return sendJson(res, 200, completed, req);
         } catch (error) {
-          const failed = { ...operation, status: 'failed', error: error.message, failedAt: new Date().toISOString() };
+          const failed = { ...operation, status: 'failed', errorCode: 'AI_OPERATION_UNAVAILABLE', failedAt: new Date().toISOString() };
           aiOperationsStore.set(operationId, failed);
-          addAuditEvent(orgId, { actorUserId: userId, action: 'workspace.ai.failed', resourceId: operationId, projectId: project.id, metadata: { workspaceAction: action, error: error.message } });
-          addNotification(orgId, { type: 'ai_failure', severity: 'error', title: 'Asistencia AI fallida', message: error.message });
-          return sendJson(res, error.statusCode ?? 502, failed, req);
+          addAuditEvent(orgId, { actorUserId: userId, action: 'workspace.ai.failed', resourceId: operationId, projectId: project.id, metadata: { workspaceAction: action, provider: error.provider ?? null, retryable: Boolean(error.retryable) } });
+          addNotification(orgId, { type: 'ai_failure', severity: 'warning', title: 'La asistencia AI no pudo completarse', message: 'La operación no pudo completarse. Intenta nuevamente.' });
+          return sendJson(res, error.statusCode ?? 502, { ...failed, error: publicAIError(error, activeLang), retryable: Boolean(error.retryable) }, req);
         }
       }
 
@@ -386,7 +424,8 @@ export function createFullPlatformServer({
             operationId,
             ...(files ? { files } : {}),
           });
-          const completed = { ...operation, ...result, status: 'completed', completedAt: new Date().toISOString() };
+          const safeResult = publicAIResult(result);
+          const completed = { ...operation, ...safeResult, status: 'completed', completedAt: new Date().toISOString() };
           aiOperationsStore.set(operationId, completed);
           addAuditEvent(orgId, { actorUserId: userId, action: 'ai.operation.completed', resourceId: operationId, projectId: selectedProject.id, metadata: { provider: completed.provider, model: completed.model, costUsd: completed.usage?.estimatedCostUsd ?? 0 } });
           if (Number(completed.usage?.estimatedCostUsd ?? 0) >= budget.requireApprovalAboveUsd) {
@@ -394,11 +433,11 @@ export function createFullPlatformServer({
           }
           return sendJson(res, 200, completed, req);
         } catch (error) {
-          const failed = { ...operation, status: 'failed', error: error.message, failedAt: new Date().toISOString() };
+          const failed = { ...operation, status: 'failed', errorCode: 'AI_OPERATION_UNAVAILABLE', failedAt: new Date().toISOString() };
           aiOperationsStore.set(operationId, failed);
-          addAuditEvent(orgId, { actorUserId: userId, action: 'ai.operation.failed', resourceId: operationId, projectId: selectedProject.id, metadata: { error: error.message } });
-          addNotification(orgId, { type: 'ai_failure', severity: 'error', title: 'Operación AI fallida', message: error.message });
-          return sendJson(res, error.statusCode ?? 502, failed, req);
+          addAuditEvent(orgId, { actorUserId: userId, action: 'ai.operation.failed', resourceId: operationId, projectId: selectedProject.id, metadata: { provider: error.provider ?? null, retryable: Boolean(error.retryable) } });
+          addNotification(orgId, { type: 'ai_failure', severity: 'warning', title: 'La operación AI no pudo completarse', message: 'La operación no pudo completarse. Intenta nuevamente.' });
+          return sendJson(res, error.statusCode ?? 502, { ...failed, error: publicAIError(error, activeLang), retryable: Boolean(error.retryable) }, req);
         }
       }
 
@@ -697,14 +736,48 @@ export function createFullPlatformServer({
 
       return sendJson(res, 404, { error: 'Ruta no encontrada' }, req);
     } catch (err) {
-      return sendJson(res, err.statusCode ?? 400, { error: err.message }, req);
+      const requestId = crypto.randomUUID();
+      console.error(JSON.stringify({
+        level: 'error',
+        event: 'http_request_failed',
+        requestId,
+        statusCode: err.statusCode ?? 500,
+        errorName: err.name,
+        provider: err.provider ?? null,
+        retryable: Boolean(err.retryable),
+        message: err.message,
+      }));
+      return sendJson(res, err.statusCode ?? 500, { error: publicHttpError(err, lang), requestId }, req);
     }
   });
+
+  server.databasePool = pool;
+  return server;
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/'))) {
-  const server = createFullPlatformServer();
+  const databasePool = createDatabasePool();
+  if (config.nodeEnv === 'production' && !databasePool) {
+    throw new Error('DATABASE_URL es obligatorio cuando NODE_ENV=production.');
+  }
+
+  const server = createFullPlatformServer({ pool: databasePool });
   server.listen(PORT, () => {
-    console.log(`Plataforma activa en http://localhost:${PORT}`);
+    console.log(`Plataforma activa en http://localhost:${PORT} (persistencia: ${databasePool ? 'postgresql' : 'memoria'})`);
   });
+
+  async function shutdown(signal) {
+    console.log(`${signal}: cerrando plataforma...`);
+    await new Promise((resolve) => server.close(resolve));
+    await databasePool?.end();
+  }
+
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.once(signal, () => {
+      shutdown(signal).catch((error) => {
+        console.error(JSON.stringify({ level: 'error', event: 'shutdown_failed', message: error.message }));
+        process.exitCode = 1;
+      });
+    });
+  }
 }

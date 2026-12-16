@@ -17,7 +17,21 @@ export class AIAdministrator {
       ?? { provider: metadata.id, model: metadata.model, capabilities: metadata.capabilities, quality: 70, latencyClass: 'medium', inputUsdPerMillion: 0, outputUsdPerMillion: 0 };
     const health = this.health.get(metadata.id) ?? { status: 'unknown', checkedAt: null };
     const metrics = this.metrics.get(`${metadata.id}:${metadata.model}`) ?? this.emptyMetrics();
-    return { ...model, ...metadata, health, metrics, configured: true };
+    return {
+      provider: metadata.id,
+      model: metadata.model,
+      capabilities: metadata.capabilities,
+      quality: model.quality,
+      latencyClass: model.latencyClass,
+      health: {
+        status: health.status,
+        checkedAt: health.checkedAt,
+      },
+      metrics,
+      configured: typeof provider.isConfigured === 'function'
+        ? provider.isConfigured()
+        : Boolean(metadata.configured),
+    };
   }
 
   emptyMetrics() {

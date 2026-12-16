@@ -10,6 +10,17 @@ export class HttpLLMProvider extends LLMProvider {
     this.timeoutMs = options.timeoutMs ?? 30_000;
   }
 
+  isConfigured() {
+    return typeof this.apiKey === 'string' && this.apiKey.trim().length > 0;
+  }
+
+  metadata() {
+    return {
+      ...super.metadata(),
+      configured: this.isConfigured(),
+    };
+  }
+
   estimateCost(request = {}) {
     const normalized = normalizeChatRequest(request);
     const inputTokens = normalized.messages.reduce((sum, message) => sum + estimateTokens(message.content), 0);
@@ -17,7 +28,13 @@ export class HttpLLMProvider extends LLMProvider {
   }
 
   async requestJson(url, init, parseResponse) {
-    if (!this.apiKey) throw new LLMProviderError(`Falta la credencial del proveedor ${this.id}.`, { provider: this.id, statusCode: 503 });
+    if (!this.isConfigured()) {
+      throw new LLMProviderError('Proveedor no disponible.', {
+        provider: this.id,
+        statusCode: 503,
+        retryable: true,
+      });
+    }
     try {
       const response = await withTimeout((signal) => this.fetchImpl(url, { ...init, signal }), this.timeoutMs);
       const payload = await response.json().catch(() => ({}));

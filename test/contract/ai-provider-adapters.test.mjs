@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AnthropicProvider, GoogleProvider, OpenAIProvider } from '../../src/modules/ai-orchestration/index.mjs';
+import { AnthropicProvider, GoogleProvider, OpenAIProvider, createAIOrchestrator } from '../../src/modules/ai-orchestration/index.mjs';
 
 function fakeFetch(responsePayload, capture) {
   return async (url, init) => {
@@ -38,4 +38,46 @@ test('Gemini adapter convierte mensajes a generateContent', async () => {
   assert.match(capture.url, /generateContent\?key=test-key/);
   assert.equal(body.contents[0].parts[0].text, 'hola');
   assert.equal(result.text, 'ok');
+});
+
+test('un proveedor sin clave no realiza llamadas HTTP', async () => {
+  let calls = 0;
+  const provider = new OpenAIProvider({
+    model: 'gpt-test',
+    apiKey: '',
+    fetchImpl: async () => {
+      calls += 1;
+      throw new Error('No debería ejecutarse');
+    },
+  });
+
+  assert.equal(provider.isConfigured(), false);
+  await assert.rejects(provider.generate({ messages: [{ role: 'user', content: 'hola' }] }));
+  assert.equal(calls, 0);
+});
+
+test('el Gateway omite proveedores sin clave y usa el siguiente disponible', async () => {
+  const unavailable = new OpenAIProvider({ model: 'gpt-unavailable', apiKey: '' });
+  const configured = new AnthropicProvider({
+    model: 'claude-configured',
+    apiKey: 'test-key',
+    fetchImpl: fakeFetch({ model: 'claude-configured', content: [{ type: 'text', text: 'respuesta automática' }] }, {}),
+  });
+
+  const orchestrator = createAIOrchestrator({
+    providers: [unavailable, configured],
+    catalog: [
+      { provider: 'openai', model: 'gpt-unavailable', capabilities: ['code-analysis'], quality: 95, latencyClass: 'fast' },
+      { provider: 'anthropic', model: 'claude-configured', capabilities: ['code-analysis'], quality: 80, latencyClass: 'medium' },
+    ],
+  });
+
+  const result = await orchestrator.execute({
+    files: [{ path: 'src/example.mjs', content: 'export const value = 1;' }],
+    requiredCapabilities: ['code-analysis'],
+  });
+
+  assert.equal(result.provider, 'anthropic');
+  assert.equal(result.text, 'respuesta automática');
+  assert.equal(result.routing.fallbackUsed, false);
 });

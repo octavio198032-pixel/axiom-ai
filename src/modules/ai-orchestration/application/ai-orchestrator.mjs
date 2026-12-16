@@ -21,21 +21,23 @@ export class AIOrchestrator {
   candidatesFor(request) {
     const complexity = request.complexity ?? analyzeComplexity(request.files ?? []);
     const llmRequest = this.toLLMRequest(request);
-    return this.providers.map((provider) => {
+    return this.providers
+      .filter((provider) => typeof provider.isConfigured !== 'function' || provider.isConfigured())
+      .map((provider) => {
       const metadata = provider.metadata();
       const catalogModel = this.catalog.find((model) => model.provider === metadata.id && model.model === metadata.model)
         ?? findModel(metadata.id, metadata.model)
         ?? { provider: metadata.id, model: metadata.model, capabilities: metadata.capabilities, quality: 70, latencyClass: 'medium', inputUsdPerMillion: 0, outputUsdPerMillion: 0 };
       const estimate = provider.estimateCost(llmRequest);
-      return {
+        return {
         ...catalogModel,
         ...metadata,
         ...estimate,
         complexity,
         health: this.healthByProvider[metadata.id] ?? { status: 'healthy' },
         providerInstance: provider,
-      };
-    });
+        };
+      });
   }
 
   route(request = {}) {

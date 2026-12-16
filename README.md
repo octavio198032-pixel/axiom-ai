@@ -47,6 +47,18 @@ npm run check
 npm start
 ```
 
+En otra terminal puedes iniciar el frontend:
+
+```bash
+VITE_API_BASE_URL=http://localhost:3000 npm run dev
+```
+
+Para generar el paquete de producción:
+
+```bash
+npm run build
+```
+
 API por defecto: `http://localhost:3000`
 
 ## Variables de entorno
@@ -80,6 +92,7 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `test/unit/`, `test/integration/`, `test/contract/`: pruebas separadas por responsabilidad.
 - `spec/openapi.yaml`: contrato HTTP mínimo.
 - `.github/workflows/ci.yml`: instalación, pruebas y validación automática en GitHub Actions.
+- `index.html`, `src/main.jsx` y `vite.config.js`: entrada y pipeline de build del frontend React.
 
 ## Persistencia PostgreSQL
 

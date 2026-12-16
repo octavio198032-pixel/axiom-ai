@@ -102,6 +102,72 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `GET /api/audit-log` (auditoría para owner/admin)
 - `GET /api/onboarding` (progreso del onboarding organizacional)
 
+### Descubrimiento controlado de modelos y habilidades
+
+Los endpoints de descubrimiento requieren una sesión válida mediante `Authorization: Bearer <token>` y están restringidos a usuarios con rol `owner` o `admin` dentro de su organización. Los usuarios `developer` y `viewer` reciben `403`; las solicitudes sin sesión válida reciben `401`.
+
+El ciclo de una capacidad nueva es:
+
+```text
+discover → validate manifest → pending_review → approve → activate
+```
+
+#### Consultar el inventario descubierto
+
+```http
+GET /api/ai/admin/discovery
+Authorization: Bearer <token>
+```
+
+Devuelve únicamente las capacidades asociadas al `organizationId` de la sesión. No permite consultar registros de otra organización.
+
+#### Descubrir modelos o habilidades
+
+```http
+POST /api/ai/admin/discovery
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+Ejemplo de solicitud:
+
+```json
+{
+  "models": [
+    {
+      "provider": "openai",
+      "model": "future-model",
+      "capabilities": ["reasoning", "generation"],
+      "quality": 90
+    }
+  ],
+  "skills": [
+    {
+      "id": "observability-analysis",
+      "version": "1.0.0",
+      "validator": "observability-validator",
+      "allowedModes": ["supervised", "manual"]
+    }
+  ]
+}
+```
+
+Las capacidades válidas quedan en `pending_review`; los manifiestos incompletos quedan `rejected` con sus errores. Descubrir una capacidad no la activa ni le concede permisos.
+
+#### Aprobar y activar
+
+```http
+POST /api/ai/admin/discovery/:id/approve
+Authorization: Bearer <token>
+
+POST /api/ai/admin/discovery/:id/activate
+Authorization: Bearer <token>
+```
+
+La aprobación registra el usuario administrador y el motivo. La activación solo es posible después de aprobar. Para modelos, AXIOM comprueba además que exista un adaptador activo para el proveedor; por ejemplo, descubrir `perplexity` no activa llamadas si todavía no existe su conector. La activación de una skill tampoco habilita automáticamente acceso a archivos, red, terminal o producción: esos permisos siguen sujetos a Policy Engine, sandbox, RBAC y validación independiente.
+
+Estas rutas registran auditoría, aplican aislamiento por organización y no aceptan credenciales en los manifiestos. En CI se utilizan adaptadores mockeados y nunca se ejecuta código ni se hacen llamadas reales a proveedores descubiertos.
+
 El frontend incluye el panel **Consumo AI en tiempo real**, que consulta este agregado cada 10 segundos y muestra operaciones recientes, tokens de entrada/salida, costo estimado y distribución por proveedor. El agregado actual usa el registro de operaciones en memoria; para producción debe persistirse en PostgreSQL o en un almacén de métricas.
 
 El dashboard también incluye vistas de proyectos, alertas, onboarding y presupuesto. Los controles de costo rechazan operaciones que superen el máximo configurado y generan eventos de auditoría/notificaciones para fallos, hallazgos de seguridad y operaciones de alto costo.

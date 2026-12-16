@@ -217,6 +217,12 @@ export class AuthTeamService {
         throw err;
       }
 
+      if (orgId && orgId !== user.orgId) {
+        const err = new Error(isEn ? 'User is not a member of this organization' : 'El usuario no pertenece a esta organización');
+        err.statusCode = 403;
+        throw err;
+      }
+
       const activeOrgId = orgId ?? user.orgId;
       const token = signSessionToken(
         {

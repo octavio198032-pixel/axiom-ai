@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { SkillRegistry } from './skill-registry.mjs';
 
-const TRANSITIONS = { planned:['generating','cancelled'], generating:['generated','failed'], generated:['validating','cancelled'], validating:['preflight_passed','ready','needs_changes','failed'], preflight_passed:[], needs_changes:['generating','cancelled'], ready:['awaiting_approval'], awaiting_approval:['approved','cancelled'], approved:['deploying'], deploying:['deployed','failed'], deployed:[], failed:['generating','cancelled'], cancelled:[] };
+const TRANSITIONS = { planned:['generating','cancelled'], generating:['generated','failed'], generated:['validating','cancelled'], validating:['preflight_passed','ready','needs_changes','failed'], preflight_passed:['running'], running:['execution_passed','execution_failed'], execution_passed:[], execution_failed:['generating','cancelled'], needs_changes:['generating','cancelled'], ready:['awaiting_approval'], awaiting_approval:['approved','cancelled'], approved:['deploying'], deploying:['deployed','failed'], deployed:[], failed:['generating','cancelled'], cancelled:[] };
 const safeSlug = value => String(value||'app').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,48) || 'axiom-app';
 export class TaskEngine {
   constructor({registry=new SkillRegistry(), capabilityManager=null, now=()=>new Date()}={}) { this.registry=registry; this.capabilityManager=capabilityManager; this.now=now; this.tasks=new Map(); }
@@ -17,6 +17,7 @@ export class TaskEngine {
   transition(taskId,next,actorId) { const t=this.tasks.get(taskId); if(!t) throw new Error('Tarea no encontrada'); if(!TRANSITIONS[t.state]?.includes(next)) throw new Error(`Transición no permitida: ${t.state} -> ${next}`); t.state=next;t.updatedAt=this.now().toISOString();this.event(t,next,{actorId});return structuredClone(t); }
   attachArtifacts(taskId,artifacts) { const t=this.tasks.get(taskId); if(!t) throw new Error('Tarea no encontrada'); if(t.state!=='generating') throw new Error('La tarea no está generando'); t.artifacts=artifacts; t.updatedAt=this.now().toISOString(); this.event(t,'artifacts_attached',{count:artifacts.length}); return structuredClone(t); }
   attachVerification(taskId,report) { const t=this.tasks.get(taskId); if(!t) throw new Error('Tarea no encontrada'); if(t.state!=='validating') throw new Error('La tarea no está en validación'); t.verification=report; t.updatedAt=this.now().toISOString(); this.event(t,'verification_completed',{status:report.status ?? report.decision,findings:report.findings?.length ?? 0}); return structuredClone(t); }
+  attachExecution(taskId,result) { const t=this.tasks.get(taskId); if(!t) throw new Error('Tarea no encontrada'); if(t.state!=='running') throw new Error('La tarea no está en ejecución'); t.execution=result; t.updatedAt=this.now().toISOString(); this.event(t,'execution_completed',{status:result.status,passed:result.passed === true}); return structuredClone(t); }
   event(t,type,metadata={}) { t.events.push({id:crypto.randomUUID(),type,at:this.now().toISOString(),metadata}); }
   get(taskId,orgId) { const t=this.tasks.get(taskId); return t&&t.orgId===orgId?structuredClone(t):null; }
 }

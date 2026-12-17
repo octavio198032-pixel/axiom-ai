@@ -283,3 +283,10 @@ El Engine se incorpora como capa segura y aditiva sobre la arquitectura persiste
 AXIOM no se limita a generar código desde un prompt. El núcleo de inteligencia ahora puede construir un mapa técnico, detectar tecnologías y archivos de prueba, calcular el impacto transitivo de un cambio y recomendar validaciones. La capa de verificación independiente separa el código generado de la evidencia: nunca aprueba una entrega sin build, pruebas y seguridad ejecutados por un runner confiable. La memoria técnica conserva decisiones y soluciones por proyecto, y el scorecard compara modelos por resultados observados en vez de basarse únicamente en marketing del proveedor.
 
 El **Capability Manager** propone habilidades según el proyecto y la instrucción, pero mantiene separadas detección, aprobación y permisos. La **Dynamic Agent Factory** forma equipos temporales, evita duplicar roles, añade un tester independiente y desactiva red y producción por defecto.
+
+
+## Fase 3: ejecución aislada
+
+AXIOM incorpora un `SandboxAdapter` cerrado por defecto. Solo puede ejecutar una tarea que haya pasado `preflight` y únicamente cuando el host configura una imagen Docker local confiable mediante `AXIOM_DOCKER_IMAGE`. El runner aplica red deshabilitada, filesystem raíz de solo lectura, usuario no root, capacidades Linux eliminadas, límites de recursos, timeout, instalación offline y limpieza del workspace.
+
+El endpoint autenticado `POST /api/engine/tasks/:id/execute` registra evidencia y transiciona la tarea por `preflight_passed -> running -> execution_passed` o `execution_failed`. La ejecución permanece deshabilitada si no existe runner; no se debe interpretar un scaffold ni un preflight como un build ejecutado. Consulta `docs/PHASE3_EXECUTION_ENGINE.md` para la configuración y las limitaciones verificadas.

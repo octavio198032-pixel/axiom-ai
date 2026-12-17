@@ -329,14 +329,18 @@ export function createFullPlatformServer({
       if (method === 'POST' && path === '/api/engine/plan') {
         if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para planificar una tarea' }, req);
         const task = taskEngine.plan({ orgId, userId, prompt: body.prompt, target: body.target ?? 'web', projectId: body.projectId });
-        return sendJson(res, 201, { task, capabilityPlan: task.capabilityPlan, executionEnabled: false }, req);
+        return sendJson(res, 201, { task, capabilityPlan: task.capabilityPlan, executionEnabled: sandboxAdapter.status().executionEnabled }, req);
+      }
+      if (method === 'GET' && path === '/api/engine/sandbox/status') {
+        return sendJson(res, 200, { sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req);
       }
       const engineTaskMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)$/);
       const engineGenerateMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/generate$/);
       const engineVerifyMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/verify$/);
+      const engineExecuteMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/execute$/);
       if (engineTaskMatch && method === 'GET') {
         const task = taskEngine.get(engineTaskMatch[1], orgId);
-        return task ? sendJson(res, 200, { task, sandbox: sandboxAdapter.status(), executionEnabled: false }, req) : sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+        return task ? sendJson(res, 200, { task, sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req) : sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
       }
       if (engineGenerateMatch && method === 'POST') {
         const task = taskEngine.get(engineGenerateMatch[1], orgId);
@@ -354,7 +358,23 @@ export function createFullPlatformServer({
         const report = preflightVerification.evaluate({ artifacts: task.artifacts, target: task.target });
         const verifiedTask = taskEngine.attachVerification(task.id, report);
         if (report.status === 'preflight_passed') taskEngine.transition(task.id, 'preflight_passed', userId);
-        return sendJson(res, 200, { task: taskEngine.get(task.id, orgId), verification: report, sandbox: sandboxAdapter.status(), executionEnabled: false }, req);
+        return sendJson(res, 200, { task: taskEngine.get(task.id, orgId), verification: report, sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req);
+      }
+      if (engineExecuteMatch && method === 'POST') {
+        if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para ejecutar una tarea' }, req);
+        const task = taskEngine.get(engineExecuteMatch[1], orgId);
+        if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+        if (task.state !== 'preflight_passed') return sendJson(res, 409, { error: 'La tarea requiere preflight_passed antes de ejecutar', state: task.state }, req);
+        taskEngine.transition(task.id, 'running', userId);
+        let result;
+        try {
+          result = await sandboxAdapter.execute({ taskId: task.id, artifacts: task.artifacts, target: task.target });
+        } catch (error) {
+          result = { status: 'failed', passed: false, buildExecuted: false, testsExecuted: false, error: error.message };
+        }
+        taskEngine.attachExecution(task.id, result);
+        taskEngine.transition(task.id, result.passed === true ? 'execution_passed' : 'execution_failed', userId);
+        return sendJson(res, 200, { task: taskEngine.get(task.id, orgId), execution: result, sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req);
       }
 
       if (method === 'POST' && path === '/api/intelligence/scan') {

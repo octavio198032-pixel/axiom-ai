@@ -294,3 +294,8 @@ El endpoint autenticado `POST /api/engine/tasks/:id/execute` registra evidencia 
 ## Fase 4 — Preview seguro y reparación
 
 La Fase 4 añade `GET /api/engine/tasks/:id/preview` para una representación HTML estática con CSP restrictiva, sin JavaScript ni ejecución del proyecto, y `POST /api/engine/tasks/:id/repair-plan` para proponer acciones deterministas a partir de hallazgos de preflight o ejecución. El plan no modifica archivos ni simula una conexión LLM; consulta `docs/PHASE4_PREVIEW_REPAIR.md` para límites y pendientes.
+
+
+## Fase 5 — Generación multiagente conectada a LLM
+
+La Fase 5 incorpora un gateway OpenAI-compatible y un pipeline de generación con allowlist de rutas, límites de tamaño, manifiestos JSON, hashes SHA-256 y propuestas de reparación bajo aprobación humana. Las rutas `POST /api/engine/tasks/:id/generate-ai` y `POST /api/engine/tasks/:id/repair-ai` no ejecutan código ni aplican parches automáticamente; requieren configurar el LLM en el backend y validar después con preflight/runner. Consulta `docs/PHASE5_MULTIAGENT_GENERATION.md`.

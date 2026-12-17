@@ -29,6 +29,9 @@ import { SandboxAdapter } from './services/engine/sandbox-adapter.mjs';
 import { PreflightVerificationEngine } from './services/verification/verification-engine.mjs';
 import { PreviewRenderer } from './services/preview/preview-renderer.mjs';
 import { RepairAdvisor } from './services/repair/repair-advisor.mjs';
+import { ModelRouter } from './services/agents/model-router.mjs';
+import { LLMGateway } from './services/agents/llm-gateway.mjs';
+import { GenerationPipeline } from './services/generation/generation-pipeline.mjs';
 
 const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
 const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'dist');
@@ -112,6 +115,7 @@ export function createFullPlatformServer({
   sandboxAdapter = new SandboxAdapter(),
   previewRenderer = new PreviewRenderer(),
   repairAdvisor = new RepairAdvisor(),
+  generationPipeline = null,
   preflightVerification = new PreflightVerificationEngine(),
 } = {}) {
   authTeamService ??= new AuthTeamService({ pool, sessionSecret });
@@ -123,6 +127,7 @@ export function createFullPlatformServer({
   const auditLogStore = new Map();
   const agentWorkflowsStore = new Map();
   taskEngine ??= new TaskEngine({ capabilityManager });
+  generationPipeline ??= new GenerationPipeline({ modelRouter: new ModelRouter(), gateway: new LLMGateway() });
   const effectiveAIAdministrator = aiAdministrator ?? new AIAdministrator({ providers: aiOrchestrator.providers, catalog: aiOrchestrator.catalog });
   const effectiveCapabilityDiscovery = capabilityDiscovery ?? new CapabilityDiscoveryManager({ providerResolver: (providerId) => aiOrchestrator.providers.some((provider) => provider.metadata().id === providerId) });
   const effectiveAgentOrchestrator = agentOrchestrator ?? new AgentOrchestrator({
@@ -374,6 +379,39 @@ export function createFullPlatformServer({
         taskEngine.attachArtifacts(task.id, artifacts);
         const generated = taskEngine.transition(task.id, 'generated', userId);
         return sendJson(res, 200, { task: generated, artifacts, sandbox: sandboxAdapter.status(), executionEnabled: false }, req);
+      }
+
+      const aiGenerateMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/generate-ai$/);
+      if (aiGenerateMatch && method === 'POST') {
+        const task = taskEngine.get(aiGenerateMatch[1], orgId);
+        if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+        if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
+        if (task.state !== 'planned') return sendJson(res, 409, { error: 'La tarea debe estar en estado planned para generar con IA.', state: task.state }, req);
+        taskEngine.transition(task.id, 'generating', userId);
+        try {
+          const workPlan = { sequence: task.skills.map((skill) => ({ role: skill.id, objective: `Implementar capacidad: ${skill.name}` })) };
+          const generation = await generationPipeline.generate({ task, workPlan });
+          taskEngine.attachArtifacts(task.id, generation.files);
+          const generated = taskEngine.transition(task.id, 'generated', userId);
+          return sendJson(res, 200, { task: generated, generation, executionEnabled: false }, req);
+        } catch (error) {
+          taskEngine.transition(task.id, 'failed', userId);
+          return sendJson(res, error.statusCode ?? 502, { error: error.message, code: error.statusCode === 503 ? 'LLM_NOT_CONFIGURED' : 'GENERATION_FAILED' }, req);
+        }
+      }
+
+      const aiRepairMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/repair-ai$/);
+      if (aiRepairMatch && method === 'POST') {
+        const task = taskEngine.get(aiRepairMatch[1], orgId);
+        if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+        if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
+        if (!task.artifacts?.length) return sendJson(res, 409, { error: 'La tarea no tiene artefactos para reparar.' }, req);
+        try {
+          const proposal = await generationPipeline.proposeRepair({ task, findings: Array.isArray(body.findings) ? body.findings.slice(0, 100) : [], artifacts: task.artifacts });
+          return sendJson(res, 200, { proposal, applied: false, requiresHumanApproval: true }, req);
+        } catch (error) {
+          return sendJson(res, error.statusCode ?? 502, { error: error.message, code: error.statusCode === 503 ? 'LLM_NOT_CONFIGURED' : 'REPAIR_PROPOSAL_FAILED' }, req);
+        }
       }
       if (engineVerifyMatch && method === 'POST') {
         const task = taskEngine.get(engineVerifyMatch[1], orgId);

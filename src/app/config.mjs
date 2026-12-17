@@ -14,8 +14,14 @@ export function loadConfig(env = process.env) {
     throw new Error('PORT debe ser un número entero entre 1 y 65535.');
   }
 
-  const sessionSecret = env.SESSION_SECRET ?? 'dev-session-secret-2026';
-  if (env.NODE_ENV === 'production' && sessionSecret.length < MIN_SESSION_SECRET_LENGTH) {
+  const nodeEnv = env.NODE_ENV ?? 'development';
+  // Secreto de desarrollo SOLO fuera de producción. Producción y staging exigen uno propio.
+  const developmentSecret = 'dev-session-secret-2026';
+  const sessionSecret = env.SESSION_SECRET ?? (nodeEnv === 'production' ? null : developmentSecret);
+  if (sessionSecret === null) {
+    throw new Error('SESSION_SECRET es obligatorio cuando NODE_ENV=production.');
+  }
+  if (nodeEnv === 'production' && sessionSecret.length < MIN_SESSION_SECRET_LENGTH) {
     throw new Error('En producción SESSION_SECRET debe existir y tener al menos 32 caracteres.');
   }
 

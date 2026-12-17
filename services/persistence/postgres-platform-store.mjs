@@ -108,6 +108,8 @@ function mapWorkflow(row) {
   };
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 function stableProjectId(orgId, projectId) {
   const digest = crypto.createHash('sha256').update(`${orgId}:${projectId}`).digest('hex').slice(0, 32).split('');
   digest[12] = '5';
@@ -146,10 +148,16 @@ export class PostgresPlatformStore {
   }
 
   async createOrUpdateWorkflow(workflow) {
-    const projectId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(workflow.projectId ?? ''))
+    let projectId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(workflow.projectId ?? ''))
       ? workflow.projectId
       : null;
     const row = await this.withOrganization(workflow.organizationId, async (client) => {
+      if (projectId) {
+        // El FK por sí solo no impide enlazar un proyecto de OTRA organización:
+        // se comprueba con RLS (el proyecto ajeno es invisible) y se descarta.
+        const owned = await client.query(`SELECT 1 FROM projects WHERE id = $1 AND org_id = $2`, [projectId, workflow.organizationId]);
+        if (!owned.rowCount) projectId = null;
+      }
       const result = await client.query(
         `INSERT INTO workflows (
            id, org_id, project_id, created_by, goal, mode, status,
@@ -192,6 +200,7 @@ export class PostgresPlatformStore {
   }
 
   async withOrganization(orgId, callback) {
+    if (typeof orgId !== 'string' || !UUID_RE.test(orgId)) throw new Error('orgId inválido');
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -287,7 +296,7 @@ export class PostgresPlatformStore {
              result_text = $10,
              error_code = $11,
              completed_at = $12
-         WHERE operation_id = $1
+         WHERE operation_id = $1 AND org_id = $13
          RETURNING *`,
         [
           operation.operationId,
@@ -302,6 +311,7 @@ export class PostgresPlatformStore {
           operation.text ?? null,
           operation.errorCode ?? null,
           operation.completedAt ?? null,
+          operation.orgId,
         ],
       );
       return mapOperation(result.rows[0]);
@@ -311,8 +321,8 @@ export class PostgresPlatformStore {
   async getOperation(orgId, operationId) {
     return this.withOrganization(orgId, async (client) => {
       const result = await client.query(
-        `SELECT * FROM ai_operations WHERE operation_id = $1 LIMIT 1`,
-        [operationId],
+        `SELECT * FROM ai_operations WHERE operation_id = $1 AND org_id = $2 LIMIT 1`,
+        [operationId, orgId],
       );
       return mapOperation(result.rows[0]);
     });
@@ -372,6 +382,50 @@ export class PostgresPlatformStore {
         [orgId],
       );
       return result.rows.map(mapNotification);
+    });
+  }
+
+  async addAuditLog(orgId, event) {
+    const payload = JSON.stringify(event);
+    const sha = crypto.createHash('sha256').update(payload).digest('hex');
+    await this.withOrganization(orgId, (client) => client.query(
+      `INSERT INTO immutable_audit_logs (org_id, actor_user_id, action, target_id, payload_sha256)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [orgId, event.actorUserId ?? null, String(event.action ?? 'unknown').slice(0, 200), event.resourceId ? String(event.resourceId).slice(0, 200) : null, sha],
+    ));
+  }
+
+  async revokeSession(orgId, { jti, userId, expiresAt }) {
+    if (typeof jti !== 'string' || jti.length < 16) throw new Error('jti inválido');
+    await this.withOrganization(orgId, async (client) => {
+      await client.query(`DELETE FROM revoked_sessions WHERE expires_at < now()`);
+      await client.query(
+        `INSERT INTO revoked_sessions (jti, org_id, user_id, expires_at) VALUES ($1, $2, $3, $4) ON CONFLICT (jti) DO NOTHING`,
+        [jti, orgId, userId, new Date(expiresAt).toISOString()],
+      );
+    });
+  }
+
+  async isSessionRevoked(orgId, jti) {
+    if (typeof jti !== 'string') return false;
+    const row = await this.withOrganization(orgId, async (client) => (await client.query(
+      `SELECT 1 FROM revoked_sessions WHERE jti = $1 AND org_id = $2 AND expires_at > now()`,
+      [jti, orgId],
+    )).rows[0]);
+    return Boolean(row);
+  }
+
+  async listAuditLog(orgId, limit = 200) {
+    return this.withOrganization(orgId, async (client) => {
+      const result = await client.query(
+        `SELECT id, org_id, actor_user_id, action, target_id, payload_sha256, created_at
+         FROM immutable_audit_logs WHERE org_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`,
+        [orgId, Math.min(Number(limit) || 200, 500)],
+      );
+      return result.rows.map((row) => ({
+        id: row.id, orgId: row.org_id, actorUserId: row.actor_user_id, action: row.action,
+        resourceId: row.target_id, payloadSha256: row.payload_sha256, createdAt: row.created_at, persisted: true,
+      }));
     });
   }
 }

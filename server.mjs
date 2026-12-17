@@ -119,6 +119,10 @@ export function createFullPlatformServer({
   preflightVerification = new PreflightVerificationEngine(),
 } = {}) {
   authTeamService ??= new AuthTeamService({ pool, sessionSecret });
+  const apiRateLimiter = new RateLimiter({ limit: Number(process.env.AXIOM_API_RATE_LIMIT_PER_MIN) || 240, windowMs: 60_000 });
+  const aiRateLimiter = new RateLimiter({ limit: Number(process.env.AXIOM_AI_RATE_LIMIT_PER_MIN) || 30, windowMs: 60_000 });
+  const revokedSessions = new Set(); // fallback sin PostgreSQL (solo memoria del proceso)
+  const isRevoked = (orgId, jti) => (typeof platformStore?.isSessionRevoked === 'function' ? platformStore.isSessionRevoked(orgId, jti) : Promise.resolve(revokedSessions.has(jti)));
   const proposalsStore = new Map();
   const repairApprovals = new Map();
   const aiOperationsStore = new Map();
@@ -175,9 +179,14 @@ export function createFullPlatformServer({
   }
 
   function addAuditEvent(orgId, event) {
+    const entry = { id: crypto.randomUUID(), orgId, createdAt: new Date().toISOString(), ...event };
     const entries = auditLogStore.get(orgId) ?? [];
-    entries.unshift({ id: crypto.randomUUID(), orgId, createdAt: new Date().toISOString(), ...event });
+    entries.unshift(entry);
     auditLogStore.set(orgId, entries.slice(0, 200));
+    // Persistencia append-only; nunca bloquea la petición de usuario por un fallo de auditoría.
+    if (typeof platformStore?.addAuditLog === 'function') {
+      platformStore.addAuditLog(orgId, entry).catch((error) => console.error(JSON.stringify({ level: 'error', event: 'audit.persist_failed', message: error.message })));
+    }
   }
 
   async function addNotification(orgId, notification) {
@@ -211,6 +220,28 @@ export function createFullPlatformServer({
       });
     }
     return projectsStore.get(key);
+  }
+
+  const WORKFLOW_LIMIT_BOUNDS = Object.freeze({
+    maxRepairAttempts: [0, 5], maxValidationRounds: [1, 10], maxWorkflowCostUsd: [0, 50],
+    maxDurationMinutes: [1, 120], maxParallelAgents: [1, 8],
+  });
+  function sanitizeWorkflowLimits(raw = {}, orgBudget = null) {
+    const out = {};
+    for (const [key, [min, max]] of Object.entries(WORKFLOW_LIMIT_BOUNDS)) {
+      const value = Number(raw?.[key]);
+      const fallback = { maxRepairAttempts: 3, maxValidationRounds: 5, maxWorkflowCostUsd: 10, maxDurationMinutes: 30, maxParallelAgents: 4 }[key];
+      out[key] = Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+    }
+    if (orgBudget) out.maxWorkflowCostUsd = Math.min(out.maxWorkflowCostUsd, Math.max(1, Number(orgBudget.maxOperationCostUsd ?? 1) * 10));
+    return out;
+  }
+  function assertTaskAccess(task, userId, orgRole, res, req) {
+    if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) {
+      sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
+      return false;
+    }
+    return true;
   }
 
   function hydrateWorkflow(snapshot) {
@@ -285,7 +316,11 @@ export function createFullPlatformServer({
 
       try {
       if (method === 'GET' && path === '/health') {
-        return sendJson(res, 200, { status: 'ok', lang, timestamp: new Date().toISOString() }, req);
+        let database = pool ? 'unknown' : 'memory';
+        if (pool) {
+          try { await pool.query('SELECT 1'); database = 'ok'; } catch { database = 'unreachable'; }
+        }
+        return sendJson(res, pool && database !== 'ok' ? 503 : 200, { status: pool && database !== 'ok' ? 'degraded' : 'ok', database, lang, timestamp: new Date().toISOString() }, req);
       }
 
       if (serveFrontend(req, res)) return;
@@ -299,9 +334,10 @@ export function createFullPlatformServer({
           email: body.email,
           password: body.password,
           displayName: body.displayName,
-          orgId: body.orgId ?? crypto.randomUUID(),
+          // El identificador de organización lo genera el servidor; body.orgId se ignora.
+          orgId: undefined,
           organizationName: body.organizationName ?? body.displayName ?? body.email,
-          createOrganization: !body.orgId,
+          createOrganization: true,
           preferredLang: activeLang,
           lang: activeLang,
         });
@@ -316,6 +352,19 @@ export function createFullPlatformServer({
           lang: activeLang,
         });
         return sendJson(res, 200, session, req);
+      }
+
+      if (method === 'POST' && path === '/api/auth/logout') {
+        const authHeader0 = req.headers.authorization ?? '';
+        const token0 = authHeader0.startsWith('Bearer ') ? authHeader0.slice(7).trim() : null;
+        const claims0 = token0 ? verifySessionToken(token0, sessionSecret) : null;
+        if (!claims0?.userId || !claims0?.orgId) return sendJson(res, 401, { error: activeLang === 'en' ? 'Authentication required' : 'Se requiere autenticación' }, req);
+        if (claims0.jti) {
+          if (platformStore) await platformStore.revokeSession(claims0.orgId, { jti: claims0.jti, userId: claims0.userId, expiresAt: claims0.exp });
+          else revokedSessions.add(claims0.jti);
+        }
+        addAuditEvent(claims0.orgId, { action: 'auth.logout', actorUserId: claims0.userId });
+        return sendJson(res, 200, { ok: true }, req);
       }
 
       // 2. Guarda de Sesión y Aislamiento Multi-Tenant
@@ -333,9 +382,26 @@ export function createFullPlatformServer({
           error: activeLang === 'en' ? 'Authentication required' : 'Se requiere autenticación',
         }, req);
       }
+      if (claims.jti && await isRevoked(claims.orgId, claims.jti)) {
+        return sendJson(res, 401, {
+          error: activeLang === 'en' ? 'Session has been revoked' : 'La sesión fue revocada',
+        }, req);
+      }
       const orgId = claims.orgId;
       const userId = claims.userId;
       const orgRole = claims.orgRole;
+
+      const clientKey = req.socket.remoteAddress ?? 'unknown-client';
+      const generalLimit = apiRateLimiter.check(`${clientKey}:${userId}`);
+      if (!generalLimit.allowed) {
+        return sendJson(res, 429, { error: activeLang === 'en' ? 'Too many requests' : 'Demasiadas solicitudes' }, req, { 'Retry-After': String(generalLimit.retryAfterSeconds) });
+      }
+      if ((path === '/api/ai/operations' || path === '/api/workspace/assist') && method === 'POST') {
+        const aiLimit = aiRateLimiter.check(`ai:${clientKey}:${userId}`);
+        if (!aiLimit.allowed) {
+          return sendJson(res, 429, { error: activeLang === 'en' ? 'Too many AI requests' : 'Demasiadas solicitudes de IA' }, req, { 'Retry-After': String(aiLimit.retryAfterSeconds) });
+        }
+      }
 
       if (method === 'GET' && path === '/api/engine/capabilities') {
         return sendJson(res, 200, { capabilities: capabilityManager.registry.list(), policy: { autoGrantExecution: false, networkAccess: 'denied_by_default', productionAccess: 'approval_required' } }, req);
@@ -375,6 +441,7 @@ export function createFullPlatformServer({
       if (engineGenerateMatch && method === 'POST') {
         const task = taskEngine.get(engineGenerateMatch[1], orgId);
         if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+        if (!assertTaskAccess(task, userId, orgRole, res, req)) return;
         taskEngine.transition(task.id, 'generating', userId);
         const artifacts = generateWebScaffold({ name: body.name, prompt: task.prompt });
         taskEngine.attachArtifacts(task.id, artifacts);
@@ -420,6 +487,7 @@ export function createFullPlatformServer({
       if (engineVerifyMatch && method === 'POST') {
         const task = taskEngine.get(engineVerifyMatch[1], orgId);
         if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+        if (!assertTaskAccess(task, userId, orgRole, res, req)) return;
         if (task.state === 'generated') taskEngine.transition(task.id, 'validating', userId);
         const report = preflightVerification.evaluate({ artifacts: task.artifacts, target: task.target });
         const verifiedTask = taskEngine.attachVerification(task.id, report);
@@ -456,7 +524,8 @@ export function createFullPlatformServer({
       if (approvalMatch && method === 'POST') {
         const task = taskEngine.get(approvalMatch[1], orgId);
         if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
-        if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
+        if (!['owner', 'admin', 'reviewer'].includes(orgRole)) return sendJson(res, 403, { error: 'Solo owner, admin o reviewer pueden aprobar reparaciones' }, req);
+        if (task.userId === userId) return sendJson(res, 403, { error: 'Quien creó la tarea no puede aprobar su propia reparación' }, req);
         if (body.confirm !== true || typeof body.proposalId !== 'string') return sendJson(res, 409, { error: 'La aprobación requiere confirm=true y proposalId.' }, req);
         const record = repairApprovals.get(body.proposalId);
         if (!record || record.orgId !== orgId || record.taskId !== task.id) return sendJson(res, 404, { error: 'Propuesta de reparación no encontrada' }, req);
@@ -571,7 +640,8 @@ export function createFullPlatformServer({
       const agentWorkflowMatch = path.match(/^\/api\/agent-workflows\/([^/]+)(?:\/run)?$/);
       if (method === 'POST' && path === '/api/agent-workflows') {
         if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para crear workflows multiagente' }, req);
-        const workflow = effectiveAgentOrchestrator.createWorkflow({ organizationId: orgId, projectId: body.projectId ?? 'default-project', goal: body.goal, mode: body.mode ?? 'automatic', limits: body.limits });
+        const orgBudget = await getBudget(orgId).catch(() => null);
+        const workflow = effectiveAgentOrchestrator.createWorkflow({ organizationId: orgId, projectId: body.projectId ?? 'default-project', goal: body.goal, mode: body.mode ?? 'automatic', limits: sanitizeWorkflowLimits(body.limits, orgBudget) });
         workflow.createdBy = userId;
         agentWorkflowsStore.set(`${orgId}:${workflow.id}`, workflow);
         if (platformStore) await platformStore.createOrUpdateWorkflow(workflow);
@@ -866,7 +936,8 @@ export function createFullPlatformServer({
 
       if (method === 'GET' && path === '/api/audit-log') {
         if (!['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para consultar auditoría' }, req);
-        return sendJson(res, 200, { events: auditLogStore.get(orgId) ?? [] }, req);
+        const events = typeof platformStore?.listAuditLog === 'function' ? await platformStore.listAuditLog(orgId, 200) : (auditLogStore.get(orgId) ?? []);
+        return sendJson(res, 200, { events }, req);
       }
 
       if (method === 'GET' && path === '/api/onboarding') {
@@ -891,7 +962,7 @@ export function createFullPlatformServer({
         const project = await ensureProject(orgId, projectId, { name: body.name, repoUrl: body.repoUrl, owner: userId });
         const astGraph = buildProjectAstGraph(files);
         const sastReport = sastScanner.scanFiles(files, activeLang);
-        const snapshots = snapshotService.seedInitialBranch(projectId, userId);
+        const snapshots = snapshotService.seedInitialBranch(orgId, projectId, userId);
 
         const proposalId = crypto.randomUUID();
         const proposal = {
@@ -938,14 +1009,14 @@ export function createFullPlatformServer({
       // 4. Compuerta de Aprobación de Propuesta
       const approveMatch = path.match(/^\/api\/proposals\/([^/]+)\/approve$/);
       if (method === 'POST' && approveMatch) {
-        if (!['owner', 'admin', 'developer'].includes(orgRole)) {
+        if (!['owner', 'admin', 'reviewer'].includes(orgRole)) {
           return sendJson(res, 403, { error: activeLang === 'en' ? 'Insufficient role to approve proposals' : 'Rol insuficiente para aprobar propuestas' }, req);
         }
         const proposal = proposalsStore.get(approveMatch[1]);
         if (!proposal || proposal.orgId !== orgId) {
           return sendJson(res, 404, { error: 'Propuesta no encontrada' }, req);
         }
-        if (!proposal.sastReport.passed && !body.overrideSecurity) {
+        if (!proposal.sastReport.passed) {
           return sendJson(res, 409, {
             status: 'blocked_security',
             error: activeLang === 'en'
@@ -955,6 +1026,7 @@ export function createFullPlatformServer({
         }
         proposal.status = 'approved';
         const branch = snapshotService.forkBranch({
+          orgId,
           projectId: proposal.projectId,
           newBranchName: `ai-verified-${proposal.id.slice(0, 6)}`,
           actorId: userId,
@@ -981,10 +1053,17 @@ export function createFullPlatformServer({
         if (!['owner', 'admin', 'developer'].includes(orgRole)) {
           return sendJson(res, 403, { error: activeLang === 'en' ? 'Insufficient role to rollback' : 'Rol insuficiente para ejecutar rollback' }, req);
         }
-        const result = snapshotService.rollbackToSnapshot({
-          projectId: rollbackMatch[1],
-          targetSnapshotId: body.targetSnapshotId,
-        });
+        let result;
+        try {
+          result = snapshotService.rollbackToSnapshot({
+            orgId,
+            projectId: rollbackMatch[1],
+            targetSnapshotId: body.targetSnapshotId,
+          });
+        } catch (error) {
+          if (error.statusCode === 404) return sendJson(res, 404, { error: 'Snapshot no encontrado' }, req);
+          throw error;
+        }
         creditLedger.recordUsage({
           orgId,
           projectId: rollbackMatch[1],
@@ -1006,6 +1085,11 @@ export function createFullPlatformServer({
           orgId,
           projectId: membersMatch[1],
         });
+        if (platformStore) {
+          const projects = await platformStore.listProjects(orgId);
+          const exists = membersMatch[1] === 'default-project' || projects.some((p) => p.id === membersMatch[1]);
+          if (!exists) return sendJson(res, 404, { error: activeLang === 'en' ? 'Project not found' : 'Proyecto no encontrado' }, req);
+        }
         return sendJson(res, 200, { participants }, req);
       }
 

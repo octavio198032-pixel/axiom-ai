@@ -2,6 +2,21 @@ import crypto from 'node:crypto';
 const MAX_FILES = 40, MAX_FILE_BYTES = 180_000, MAX_TOTAL_BYTES = 900_000;
 const ALLOWED = /^(?:src\/[A-Za-z0-9_./-]+\.(?:js|jsx|ts|tsx|css|json)|index\.html|package\.json|README\.md)$/;
 const FORBIDDEN = /(^|\/)(?:\.\.?)(?:\/|$)|(^|\/)node_modules(?:\/|$)|(^|\/)(?:\.env|secrets?)(?:\.|$)/i;
+const SAFE_SCRIPTS = new Set(['dev', 'build', 'test', 'preview', 'lint', 'typecheck']);
+const UNSAFE_SCRIPT = /[;&|`$<>\n\r\\]|\b(?:curl|wget|nc|ncat|ssh|scp|bash|sh|zsh|python|perl|ruby|node\s+-e|rm|sudo|chmod|chown|dd|mkfs|eval)\b/i;
+const SAFE_VERSION = /^(?:[~^]?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?|\*|latest)$/;
+function assertSafePackageJson(pkg) {
+  for (const [name, command] of Object.entries(pkg.scripts ?? {})) {
+    if (!SAFE_SCRIPTS.has(name)) throw new Error(`Script no permitido en package.json: ${name}`);
+    if (typeof command !== 'string' || UNSAFE_SCRIPT.test(command)) throw new Error(`Script inseguro en package.json: ${name}`);
+  }
+  for (const section of ['dependencies', 'devDependencies']) {
+    for (const [name, version] of Object.entries(pkg[section] ?? {})) {
+      if (typeof version !== 'string' || !SAFE_VERSION.test(version)) throw new Error(`Dependencia con especificador no permitido: ${name}`);
+    }
+  }
+}
+
 function parsePayload(raw) {
   const clean = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
   const start = clean.indexOf('{'), end = clean.lastIndexOf('}');
@@ -29,6 +44,7 @@ export class GenerationPipeline {
     if (!seen.has('package.json') || !seen.has('index.html')) throw new Error('Faltan archivos esenciales package.json o index.html');
     const pkg = JSON.parse(files.find(f => f.path === 'package.json').content);
     if (!pkg.scripts || typeof pkg.scripts.build !== 'string') throw new Error('package.json debe definir un script build');
+    assertSafePackageJson(pkg);
     return { summary: String(data.summary || '').slice(0, 2000), acceptanceCriteria: Array.isArray(data.acceptanceCriteria) ? data.acceptanceCriteria.slice(0, 20).map(x => String(x).slice(0, 300)) : [], files, model: response.model, usage: response.usage, generatedAt: new Date().toISOString(), executionClaimed: false };
   }
   async proposeRepair({ task, findings, artifacts }) {

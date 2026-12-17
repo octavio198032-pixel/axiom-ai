@@ -2,9 +2,11 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { resolveLanguage } from '../i18n/bilingual-copy.mjs';
+import { config } from '../../src/app/config.mjs';
 
 const VALID_PROJECT_ROLES = new Set(['developer', 'reviewer', 'viewer']);
 const ROLE_HIERARCHY = { viewer: 1, reviewer: 2, developer: 3, admin: 4, owner: 5 };
+const VALID_ORG_ROLES = new Set(Object.keys(ROLE_HIERARCHY));
 
 export function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
   assert.ok(typeof password === 'string' && password.length >= 12, 'La contraseña debe tener al menos 12 caracteres');
@@ -22,13 +24,15 @@ export function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(derivedBuf, keyBuf);
 }
 
-export function signSessionToken(payload, secret = process.env.SESSION_SECRET ?? 'dev-session-secret') {
+export function signSessionToken(payload, secret = config.sessionSecret) {
+  assert.ok(typeof secret === 'string' && secret.length >= 32, 'SESSION_SECRET debe tener al menos 32 caracteres');
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = crypto.createHmac('sha256', secret).update(encoded).digest('base64url');
   return `${encoded}.${sig}`;
 }
 
-export function verifySessionToken(token, secret = process.env.SESSION_SECRET ?? 'dev-session-secret') {
+export function verifySessionToken(token, secret = config.sessionSecret) {
+  if (typeof secret !== 'string' || secret.length < 32) return null;
   if (!token || typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
@@ -41,7 +45,10 @@ export function verifySessionToken(token, secret = process.env.SESSION_SECRET ??
 
   try {
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
-    if (!Number.isFinite(parsed.exp) || Date.now() >= parsed.exp) return null;
+    if (!Number.isFinite(parsed.exp) || Date.now() >= parsed.exp
+      || typeof parsed.userId !== 'string' || !parsed.userId
+      || typeof parsed.orgId !== 'string' || !parsed.orgId
+      || !VALID_ORG_ROLES.has(parsed.orgRole)) return null;
     return parsed;
   } catch {
     return null;
@@ -51,9 +58,10 @@ export function verifySessionToken(token, secret = process.env.SESSION_SECRET ??
 export class AuthTeamService {
   constructor({
     pool = null,
-    sessionSecret = process.env.SESSION_SECRET ?? 'dev-session-secret',
+    sessionSecret = config.sessionSecret,
     seedUsers = [],
   } = {}) {
+    assert.ok(typeof sessionSecret === 'string' && sessionSecret.length >= 32, 'SESSION_SECRET debe tener al menos 32 caracteres');
     this.pool = pool;
     this.sessionSecret = sessionSecret;
     this.usersByEmail = new Map();
@@ -346,7 +354,7 @@ export class AuthTeamService {
 
     const actorPower = ROLE_HIERARCHY[actorRole] ?? 1;
     const requestedPower = ROLE_HIERARCHY[participantRole] ?? 1;
-    if (!['owner', 'admin', 'developer'].includes(actorRole) || requestedPower > actorPower) {
+    if (!['owner', 'admin', 'developer'].includes(actorRole) || requestedPower >= actorPower) {
       const err = new Error(
         isEn
           ? `Insufficient permissions to assign role "${participantRole}".`

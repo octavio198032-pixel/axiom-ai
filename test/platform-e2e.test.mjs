@@ -116,19 +116,17 @@ test('Seguridad: no permite que un token de viewer analice código', async (t) =
   const crypto = await import('node:crypto');
   const secret = 'test-session-secret-which-is-long-enough';
   const authTeamService = new AuthTeamService({ sessionSecret: secret });
-  const server = createFullPlatformServer({ authTeamService });
+  const server = createFullPlatformServer({ pool: null, platformStore: null, authTeamService, sessionSecret: secret });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   t.after(() => server.close());
 
-  // El servidor de prueba valida los tokens firmados con el secreto de entorno.
-  // Este test usa el secreto de entorno explícito para mantener la prueba determinista.
   const token = signSessionToken({
     userId: crypto.randomUUID(),
     orgId: crypto.randomUUID(),
     orgRole: 'viewer',
     exp: Date.now() + 60_000,
-  }, process.env.SESSION_SECRET ?? 'dev-session-secret-2026');
+  }, secret);
 
   const res = await fetch(`http://127.0.0.1:${port}/api/workspace/analyze`, {
     method: 'POST',

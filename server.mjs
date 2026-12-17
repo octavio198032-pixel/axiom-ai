@@ -19,6 +19,8 @@ import { PostgresPlatformStore } from './services/persistence/postgres-platform-
 import { createPythonWorkflowPlanner } from './services/analysis/python-workflow-planner.mjs';
 import { createRustAnalysisClient } from './services/analysis/rust-engine-client.mjs';
 import { mergeStaticAnalysisReports } from './services/analysis/hybrid-code-analysis.mjs';
+import { TaskEngine, generateWebScaffold } from './services/engine/task-engine.mjs';
+import { SandboxAdapter } from './services/engine/sandbox-adapter.mjs';
 import { TaskGraph } from './src/modules/agent-orchestration/domain/task-graph.mjs';
 import { WorkflowStateMachine } from './src/modules/agent-orchestration/domain/workflow-state-machine.mjs';
 
@@ -96,8 +98,10 @@ export function createFullPlatformServer({
   agentOrchestrator = null,
   pythonWorkflowPlanner = createPythonWorkflowPlanner(),
   rustAnalysisClient = createRustAnalysisClient(),
+  taskEngine = new TaskEngine(),
+  sandboxAdapter = new SandboxAdapter(),
 } = {}) {
-  authTeamService ??= new AuthTeamService({ pool, sessionSecret: SESSION_SECRET });
+  authTeamService ??= new AuthTeamService({ pool, sessionSecret });
   const proposalsStore = new Map();
   const aiOperationsStore = new Map();
   const budgetsStore = new Map();
@@ -105,6 +109,8 @@ export function createFullPlatformServer({
   const notificationsStore = new Map();
   const auditLogStore = new Map();
   const agentWorkflowsStore = new Map();
+  const engineGenerationLocks = new Set();
+  const activeWorkflowRuns = new Set();
   const persistWorkflow = (workflow) => {
     if (!platformStore) return Promise.resolve(null);
     if (typeof platformStore.save === 'function') return platformStore.save(workflow);
@@ -197,6 +203,19 @@ export function createFullPlatformServer({
       tasks: new TaskGraph(snapshot.tasks ?? []),
       stateMachine: new WorkflowStateMachine(snapshot.stateMachine ?? {}),
     };
+  }
+
+  async function loadEngineTask(taskId, orgId) {
+    const persisted = typeof platformStore?.getEngineTask === 'function'
+      ? await platformStore.getEngineTask(orgId, taskId)
+      : null;
+    return persisted ? taskEngine.restore(persisted) : taskEngine.get(taskId, orgId);
+  }
+
+  async function saveEngineTask(taskId, orgId) {
+    const task = taskEngine.get(taskId, orgId);
+    if (task && typeof platformStore?.saveEngineTask === 'function') await platformStore.saveEngineTask(task);
+    return task;
   }
 
   function sendJson(res, statusCode, data, req = null, extraHeaders = {}) {
@@ -369,15 +388,94 @@ export function createFullPlatformServer({
         return sendJson(res, 200, serializeAgentWorkflow(workflow), req);
       }
       if (agentWorkflowMatch && method === 'POST' && path === `/api/agent-workflows/${agentWorkflowMatch[1]}/run`) {
-        const persisted = platformStore ? await platformStore.getWorkflow(orgId, agentWorkflowMatch[1]) : null;
-        const workflow = persisted ? hydrateWorkflow(persisted) : agentWorkflowsStore.get(`${orgId}:${agentWorkflowMatch[1]}`);
-        if (!workflow) return sendJson(res, 404, { error: 'Workflow multiagente no encontrado' }, req);
-        if (workflow.mode === 'manual' && body.confirm !== true) return sendJson(res, 409, { error: 'El modo manual requiere confirmación explícita para ejecutar el workflow.' }, req);
-        const result = await effectiveAgentOrchestrator.run(workflow);
-        agentWorkflowsStore.set(`${orgId}:${workflow.id}`, result);
-        if (platformStore) await persistWorkflow(result);
-        addAuditEvent(orgId, { actorUserId: userId, action: 'agent.workflow.executed', resourceId: workflow.id, projectId: workflow.projectId, metadata: { status: result.status, repairAttempts: result.repairAttempts } });
-        return sendJson(res, 200, serializeAgentWorkflow(result), req);
+        if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para ejecutar workflows multiagente.' }, req);
+        const workflowId = agentWorkflowMatch[1];
+        const workflowKey = `${orgId}:${workflowId}`;
+        if (activeWorkflowRuns.has(workflowKey)) return sendJson(res, 409, { error: 'La ejecución de este workflow ya está en curso.' }, req);
+        activeWorkflowRuns.add(workflowKey);
+        try {
+          const persisted = platformStore ? await platformStore.getWorkflow(orgId, workflowId) : null;
+          const workflow = persisted ? hydrateWorkflow(persisted) : agentWorkflowsStore.get(workflowKey);
+          if (!workflow) return sendJson(res, 404, { error: 'Workflow multiagente no encontrado' }, req);
+          if (workflow.mode === 'manual' && body.confirm !== true) return sendJson(res, 409, { error: 'El modo manual requiere confirmación explícita para ejecutar el workflow.' }, req);
+          const result = await effectiveAgentOrchestrator.run(workflow);
+          agentWorkflowsStore.set(workflowKey, result);
+          if (platformStore) await persistWorkflow(result);
+          addAuditEvent(orgId, { actorUserId: userId, action: 'agent.workflow.executed', resourceId: workflow.id, projectId: workflow.projectId, metadata: { status: result.status, repairAttempts: result.repairAttempts } });
+          return sendJson(res, 200, serializeAgentWorkflow(result), req);
+        } finally {
+          activeWorkflowRuns.delete(workflowKey);
+        }
+      }
+
+      if (method === 'POST' && path === '/api/engine/plan') {
+        if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para planificar una aplicación.' }, req);
+        let project;
+        if (body.projectId) {
+          const projects = platformStore?.listProjects
+            ? await platformStore.listProjects(orgId)
+            : [...projectsStore.values()].filter((item) => item.orgId === orgId);
+          project = projects.find((item) => String(item.id) === String(body.projectId));
+          if (!project) return sendJson(res, 404, { error: 'Proyecto no encontrado en esta organización.' }, req);
+        } else {
+          project = await ensureProject(orgId);
+        }
+        const task = taskEngine.plan({ orgId, userId, projectId: project.id, prompt: body.prompt, target: body.target ?? 'web' });
+        if (typeof platformStore?.saveEngineTask === 'function') await platformStore.saveEngineTask(task);
+        addAuditEvent(orgId, { actorUserId: userId, action: 'app_builder.plan.created', resourceId: task.id, projectId: task.projectId, metadata: { target: task.target, domain: task.domain, skillCount: task.skills.length } });
+        return sendJson(res, 201, {
+          task,
+          capabilities: { scaffoldGeneration: task.target === 'web', codeExecution: false, llmCodeGeneration: false },
+          next: task.target === 'web' ? 'POST /api/engine/tasks/:id/generate' : 'El generador para este target todavía no está disponible.',
+        }, req);
+      }
+
+      if (method === 'GET' && path === '/api/engine/sandbox/status') {
+        return sendJson(res, 200, sandboxAdapter.status(), req);
+      }
+
+      const engineTaskMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)$/);
+      if (method === 'GET' && engineTaskMatch) {
+        const task = await loadEngineTask(engineTaskMatch[1], orgId);
+        if (!task) return sendJson(res, 404, { error: 'Tarea no encontrada.' }, req);
+        if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'No tienes permisos para consultar esta tarea.' }, req);
+        return sendJson(res, 200, { task, capabilities: { codeExecution: false } }, req);
+      }
+
+      const engineGenerateMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/generate$/);
+      if (method === 'POST' && engineGenerateMatch) {
+        if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para generar un scaffold.' }, req);
+        const taskId = engineGenerateMatch[1];
+        if (engineGenerationLocks.has(taskId)) return sendJson(res, 409, { error: 'La generación de esta tarea ya está en curso.' }, req);
+        engineGenerationLocks.add(taskId);
+        try {
+          const task = await loadEngineTask(taskId, orgId);
+          if (!task) return sendJson(res, 404, { error: 'Tarea no encontrada.' }, req);
+          if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'No tienes permisos para generar esta tarea.' }, req);
+          if (task.target !== 'web') return sendJson(res, 501, { error: 'El generador disponible en esta fase solo crea scaffolds web.' }, req);
+          let generationStarted = false;
+          try {
+            taskEngine.transition(taskId, 'generating', userId);
+            generationStarted = true;
+            await saveEngineTask(taskId, orgId);
+            const artifacts = generateWebScaffold({ name: body.name, prompt: task.prompt });
+            taskEngine.attachArtifacts(taskId, artifacts);
+            taskEngine.transition(taskId, 'generated', userId);
+            const generatedTask = await saveEngineTask(taskId, orgId);
+            const workspace = await sandboxAdapter.prepareWorkspace({ taskId, artifacts: generatedTask.artifacts });
+            addAuditEvent(orgId, { actorUserId: userId, action: 'app_builder.scaffold.generated', resourceId: taskId, projectId: task.projectId, metadata: { artifactCount: generatedTask.artifacts.length } });
+            return sendJson(res, 200, { task: generatedTask, workspace, executionEnabled: false }, req);
+          } catch (error) {
+            const current = taskEngine.get(taskId, orgId);
+            if (generationStarted && current && ['generating', 'generated'].includes(current.state)) {
+              taskEngine.transition(taskId, 'failed', userId);
+              try { await saveEngineTask(taskId, orgId); } catch { /* Preservar el error original si también falla la persistencia de recuperación. */ }
+            }
+            throw error;
+          }
+        } finally {
+          engineGenerationLocks.delete(taskId);
+        }
       }
 
       if (method === 'POST' && path === '/api/workspace/assist') {

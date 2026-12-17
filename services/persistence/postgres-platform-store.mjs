@@ -159,7 +159,7 @@ export class PostgresPlatformStore {
            started_at, completed_at
          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
                    $12::jsonb, $13::jsonb, $14::jsonb, $15::jsonb, $16::jsonb,
-                   $17::jsonb, $18::jsonb, $19::jsonb, $20, $21)
+                   $17::jsonb, $18::jsonb, $19::jsonb, $20, $21, $22)
          ON CONFLICT (id) DO UPDATE SET
            project_id = EXCLUDED.project_id, created_by = EXCLUDED.created_by,
            goal = EXCLUDED.goal, mode = EXCLUDED.mode, status = EXCLUDED.status,

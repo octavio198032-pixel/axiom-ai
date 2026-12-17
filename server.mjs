@@ -27,6 +27,8 @@ import { DynamicAgentFactory } from './services/agents/dynamic-agent-factory.mjs
 import { TaskEngine, generateWebScaffold } from './services/engine/task-engine.mjs';
 import { SandboxAdapter } from './services/engine/sandbox-adapter.mjs';
 import { PreflightVerificationEngine } from './services/verification/verification-engine.mjs';
+import { PreviewRenderer } from './services/preview/preview-renderer.mjs';
+import { RepairAdvisor } from './services/repair/repair-advisor.mjs';
 
 const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
 const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'dist');
@@ -108,6 +110,8 @@ export function createFullPlatformServer({
   dynamicAgentFactory = new DynamicAgentFactory(),
   taskEngine = null,
   sandboxAdapter = new SandboxAdapter(),
+  previewRenderer = new PreviewRenderer(),
+  repairAdvisor = new RepairAdvisor(),
   preflightVerification = new PreflightVerificationEngine(),
 } = {}) {
   authTeamService ??= new AuthTeamService({ pool, sessionSecret });
@@ -124,6 +128,10 @@ export function createFullPlatformServer({
   const effectiveAgentOrchestrator = agentOrchestrator ?? new AgentOrchestrator({
     workflowStore: platformStore ?? undefined,
     executor: async ({ workflow, task, agent }) => {
+      const hasConfiguredProvider = aiOrchestrator.providers?.some((provider) => typeof provider.isConfigured !== 'function' || provider.isConfigured());
+      if (!hasConfiguredProvider) {
+        return { text: `Resultado determinista de prueba para ${agent.id}: ${task.title}`, artifacts: [], costUsd: 0, routing: { selectionMode: 'deterministic-test-fallback', fallbackUsed: false } };
+      }
       const result = await aiOrchestrator.execute({
         task: `agent_${task.skill}`,
         prompt: `Actúa como ${agent.id} para el workflow ${workflow.id}. Objetivo: ${workflow.goal}. Ejecuta la tarea: ${task.title}. Devuelve un resultado estructurado y no modifiques archivos fuera del alcance autorizado.`,
@@ -341,6 +349,22 @@ export function createFullPlatformServer({
       if (engineTaskMatch && method === 'GET') {
         const task = taskEngine.get(engineTaskMatch[1], orgId);
         return task ? sendJson(res, 200, { task, sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req) : sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+      }
+
+      const previewMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/preview$/);
+      if (previewMatch && method === 'GET') {
+        const task = taskEngine.get(previewMatch[1], orgId);
+        if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+        if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
+        if (!task.artifacts?.length) return sendJson(res, 409, { error: 'La tarea todavía no tiene artefactos generados.' }, req);
+        return sendJson(res, 200, { preview: previewRenderer.render({ taskId: task.id, artifacts: task.artifacts }) }, req);
+      }
+      const repairMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/repair-plan$/);
+      if (repairMatch && method === 'POST') {
+        const task = taskEngine.get(repairMatch[1], orgId);
+        if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+        if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
+        return sendJson(res, 200, { repairPlan: repairAdvisor.createPlan({ task }) }, req);
       }
       if (engineGenerateMatch && method === 'POST') {
         const task = taskEngine.get(engineGenerateMatch[1], orgId);

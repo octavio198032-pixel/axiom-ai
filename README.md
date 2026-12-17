@@ -290,3 +290,7 @@ El **Capability Manager** propone habilidades según el proyecto y la instrucci�
 AXIOM incorpora un `SandboxAdapter` cerrado por defecto. Solo puede ejecutar una tarea que haya pasado `preflight` y únicamente cuando el host configura una imagen Docker local confiable mediante `AXIOM_DOCKER_IMAGE`. El runner aplica red deshabilitada, filesystem raíz de solo lectura, usuario no root, capacidades Linux eliminadas, límites de recursos, timeout, instalación offline y limpieza del workspace.
 
 El endpoint autenticado `POST /api/engine/tasks/:id/execute` registra evidencia y transiciona la tarea por `preflight_passed -> running -> execution_passed` o `execution_failed`. La ejecución permanece deshabilitada si no existe runner; no se debe interpretar un scaffold ni un preflight como un build ejecutado. Consulta `docs/PHASE3_EXECUTION_ENGINE.md` para la configuración y las limitaciones verificadas.
+
+## Fase 4 — Preview seguro y reparación
+
+La Fase 4 añade `GET /api/engine/tasks/:id/preview` para una representación HTML estática con CSP restrictiva, sin JavaScript ni ejecución del proyecto, y `POST /api/engine/tasks/:id/repair-plan` para proponer acciones deterministas a partir de hallazgos de preflight o ejecución. El plan no modifica archivos ni simula una conexión LLM; consulta `docs/PHASE4_PREVIEW_REPAIR.md` para límites y pendientes.

@@ -2,6 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createFullPlatformServer } from '../server.mjs';
+import { ensureOrg } from './helpers/db.mjs';
+const UNIQ = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 test('Flujo completo E2E: registro, login, AST, SAST, equipo RBAC, rollback y PR', async (t) => {
   const server = createFullPlatformServer();
@@ -15,7 +17,7 @@ test('Flujo completo E2E: registro, login, AST, SAST, equipo RBAC, rollback y PR
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-lang': 'es' },
     body: JSON.stringify({
-      email: 'arquitecto@empresa.com',
+      email: `arquitecto-${UNIQ}-empresa.com@test.local`,
       displayName: 'Arquitecto Principal',
       password: 'Password2026!',
       lang: 'es',
@@ -24,7 +26,8 @@ test('Flujo completo E2E: registro, login, AST, SAST, equipo RBAC, rollback y PR
   assert.equal(regRes.status, 201);
   const { token, user } = await regRes.json();
   assert.ok(token);
-  assert.equal(user.orgRole, 'developer');
+  // El creador de la organización es owner (bootstrap de administración).
+  assert.equal(user.orgRole, 'owner');
 
   // 2. Análisis AST y SAST con código limpio
   const analyzeRes = await fetch(`${baseUrl}/api/workspace/analyze`, {
@@ -73,7 +76,7 @@ test('Flujo completo E2E: registro, login, AST, SAST, equipo RBAC, rollback y PR
       'x-lang': 'es',
     },
     body: JSON.stringify({
-      email: 'revisor@empresa.com',
+      email: `revisor-${UNIQ}-empresa.com@test.local`,
       displayName: 'Revisor QA',
       role: 'reviewer',
       lang: 'es',

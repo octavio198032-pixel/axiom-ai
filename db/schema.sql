@@ -326,3 +326,50 @@ ALTER TABLE workflows FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS p_workflows_org_isolation ON workflows;
 CREATE POLICY p_workflows_org_isolation ON workflows
   USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
+
+-- 12. AXIOM Engine fase 1: tareas, eventos y artefactos (aditivo/idempotente)
+CREATE TABLE IF NOT EXISTS engine_tasks (
+  id UUID PRIMARY KEY,
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  project_id UUID REFERENCES projects(id) ON DELETE CASCADE,
+  created_by UUID NOT NULL REFERENCES users(id),
+  target TEXT NOT NULL CHECK (target IN ('web','mobile','desktop','api','commerce','booking','saas')),
+  prompt TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('planned','generating','generated','validating','needs_changes','ready','awaiting_approval','approved','deploying','deployed','failed','cancelled')),
+  skills JSONB NOT NULL DEFAULT '[]'::jsonb,
+  approvals_required JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS engine_task_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  task_id UUID NOT NULL REFERENCES engine_tasks(id) ON DELETE CASCADE,
+  event_type TEXT NOT NULL,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS generated_artifacts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  task_id UUID NOT NULL REFERENCES engine_tasks(id) ON DELETE CASCADE,
+  file_path TEXT NOT NULL,
+  content_ref TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE(task_id, file_path)
+);
+CREATE INDEX IF NOT EXISTS idx_engine_tasks_org_state ON engine_tasks(org_id, state, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_engine_events_task ON engine_task_events(org_id, task_id, created_at);
+ALTER TABLE engine_tasks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE engine_tasks FORCE ROW LEVEL SECURITY;
+ALTER TABLE engine_task_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE engine_task_events FORCE ROW LEVEL SECURITY;
+ALTER TABLE generated_artifacts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE generated_artifacts FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS p_engine_tasks_isolation ON engine_tasks;
+CREATE POLICY p_engine_tasks_isolation ON engine_tasks USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
+DROP POLICY IF EXISTS p_engine_events_isolation ON engine_task_events;
+CREATE POLICY p_engine_events_isolation ON engine_task_events USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
+DROP POLICY IF EXISTS p_generated_artifacts_isolation ON generated_artifacts;
+CREATE POLICY p_generated_artifacts_isolation ON generated_artifacts USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());

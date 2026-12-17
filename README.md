@@ -259,3 +259,9 @@ El panel **Agentes / Agent Control** incluye acciones operativas adicionales:
 - **Exportar**: descarga el estado visible del workflow como `axiom-workflow-<id>.json`, incluyendo tareas, estados, auditoría, validaciones, reparaciones, artefactos y costo registrado.
 
 Estas acciones no permiten saltar las políticas del backend: autenticación, RBAC, límites de costo, validación independiente y controles de aprobación continúan aplicándose en los endpoints protegidos.
+
+## AXIOM Engine — fase 1
+
+Esta entrega añade un motor determinista de planificación (`services/engine/`), un catálogo de habilidades, generación de scaffold web, un límite de sandbox que no ejecuta código por defecto y un router opcional para proveedores LLM compatibles con OpenAI. Las tablas `engine_tasks`, `engine_task_events` y `generated_artifacts` se agregan de forma idempotente con RLS forzada.
+
+El Engine se incorpora como capa segura y aditiva sobre la arquitectura persistente existente. La ejecución de código, los builds, el preview HMR y el despliegue siguen deshabilitados hasta integrar un runner aislado y auditado.

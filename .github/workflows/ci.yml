@@ -2,18 +2,44 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, development]
   pull_request:
-    branches: [main]
+    branches: [main, development]
 
 permissions:
   contents: read
 
+# Tests deterministas: nunca se contactan proveedores LLM reales desde CI.
+env:
+  OPENAI_API_KEY: ''
+  OPENAI_API_BASE: ''
+  ANTHROPIC_API_KEY: ''
+  GOOGLE_AI_API_KEY: ''
+  AXIOM_LLM_API_KEY: ''
+  DATABASE_URL: ''
+
 jobs:
   quality:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: npm run check
+      - run: npm run test:unit
+      - run: npm run test:contract
+      - run: npm run test:e2e
+      - run: npm run build
+
+  postgres-rls:
+    # PostgreSQL 16 REAL con dos roles: axiom_owner (migra) y axiom_app (no privilegiado).
+    # Con axiom_app las políticas RLS se aplican de verdad; con el superusuario postgres NO.
+    runs-on: ubuntu-latest
     env:
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/axiom
       DB_SSL: 'false'
     services:
       postgres:
@@ -35,10 +61,23 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - run: npm run check
-      - run: npm run db:migrate
-      - run: npm run test:unit
-      - run: npm run test:integration
-      - run: npm run test:contract
-      - run: npm run test:e2e
-      - run: npm run build
+      - name: Crear roles (axiom_owner, axiom_app)
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d axiom -v ON_ERROR_STOP=1 -v owner_password=ownerpw -v app_password=apppw -f db/roles.sql
+      - name: Migrar con el rol owner
+        env:
+          DATABASE_URL: postgresql://axiom_owner:ownerpw@localhost:5432/axiom
+        run: npm run db:migrate
+      - name: Privilegios mínimos del rol app
+        env:
+          PGPASSWORD: ownerpw
+        run: psql -h localhost -U axiom_owner -d axiom -v ON_ERROR_STOP=1 -f db/grants.sql
+      - name: Tests con el rol de aplicación (RLS activo)
+        env:
+          DATABASE_URL: postgresql://axiom_app:apppw@localhost:5432/axiom
+        run: |
+          npm run test:unit
+          npm run test:integration
+          npm run test:contract
+          npm run test:e2e

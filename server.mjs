@@ -120,6 +120,7 @@ export function createFullPlatformServer({
 } = {}) {
   authTeamService ??= new AuthTeamService({ pool, sessionSecret });
   const proposalsStore = new Map();
+  const repairApprovals = new Map();
   const aiOperationsStore = new Map();
   const budgetsStore = new Map();
   const projectsStore = new Map();
@@ -408,7 +409,10 @@ export function createFullPlatformServer({
         if (!task.artifacts?.length) return sendJson(res, 409, { error: 'La tarea no tiene artefactos para reparar.' }, req);
         try {
           const proposal = await generationPipeline.proposeRepair({ task, findings: Array.isArray(body.findings) ? body.findings.slice(0, 100) : [], artifacts: task.artifacts });
-          return sendJson(res, 200, { proposal, applied: false, requiresHumanApproval: true }, req);
+          const proposalId = crypto.randomUUID();
+          const baseHashes = Object.fromEntries(task.artifacts.map((artifact) => [artifact.path, crypto.createHash('sha256').update(String(artifact.content ?? '')).digest('hex')]));
+          repairApprovals.set(proposalId, { proposalId, orgId, taskId: task.id, createdBy: userId, baseHashes, proposal });
+          return sendJson(res, 200, { proposalId, proposal, applied: false, requiresHumanApproval: true, baseHashes }, req);
         } catch (error) {
           return sendJson(res, error.statusCode ?? 502, { error: error.message, code: error.statusCode === 503 ? 'LLM_NOT_CONFIGURED' : 'REPAIR_PROPOSAL_FAILED' }, req);
         }
@@ -421,6 +425,53 @@ export function createFullPlatformServer({
         const verifiedTask = taskEngine.attachVerification(task.id, report);
         if (report.status === 'preflight_passed') taskEngine.transition(task.id, 'preflight_passed', userId);
         return sendJson(res, 200, { task: taskEngine.get(task.id, orgId), verification: report, sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req);
+      }
+
+      const cycleMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/cycle$/);
+      if (cycleMatch && method === 'POST') {
+        const task = taskEngine.get(cycleMatch[1], orgId);
+        if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+        if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
+        if (!['generated', 'execution_failed', 'needs_changes'].includes(task.state)) return sendJson(res, 409, { error: 'La tarea no está lista para iniciar un ciclo.', state: task.state }, req);
+        taskEngine.transition(task.id, 'validating', userId);
+        const verification = preflightVerification.evaluate({ artifacts: task.artifacts, target: task.target });
+        taskEngine.attachVerification(task.id, verification);
+        if (!verification.passed) {
+          taskEngine.transition(task.id, 'needs_changes', userId);
+          return sendJson(res, 200, { status: 'blocked_preflight', task: taskEngine.get(task.id, orgId), verification, execution: null }, req);
+        }
+        taskEngine.transition(task.id, 'preflight_passed', userId);
+        const sandbox = sandboxAdapter.status();
+        if (!sandbox.executionEnabled) return sendJson(res, 200, { status: 'awaiting_runner', task: taskEngine.get(task.id, orgId), verification, sandbox, execution: null }, req);
+        taskEngine.transition(task.id, 'running', userId);
+        let execution;
+        try { execution = await sandboxAdapter.execute({ taskId: task.id, artifacts: task.artifacts, target: task.target }); }
+        catch (error) { execution = { status: 'failed', passed: false, buildExecuted: false, testsExecuted: false, error: error.message }; }
+        taskEngine.attachExecution(task.id, execution);
+        taskEngine.transition(task.id, execution.passed === true ? 'execution_passed' : 'execution_failed', userId);
+        return sendJson(res, 200, { status: execution.passed === true ? 'passed' : 'execution_failed', task: taskEngine.get(task.id, orgId), verification, execution, sandbox }, req);
+      }
+
+      const approvalMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/repair-approval$/);
+      if (approvalMatch && method === 'POST') {
+        const task = taskEngine.get(approvalMatch[1], orgId);
+        if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+        if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
+        if (body.confirm !== true || typeof body.proposalId !== 'string') return sendJson(res, 409, { error: 'La aprobación requiere confirm=true y proposalId.' }, req);
+        const record = repairApprovals.get(body.proposalId);
+        if (!record || record.orgId !== orgId || record.taskId !== task.id) return sendJson(res, 404, { error: 'Propuesta de reparación no encontrada' }, req);
+        const currentHashes = Object.fromEntries(task.artifacts.map((artifact) => [artifact.path, crypto.createHash('sha256').update(String(artifact.content ?? '')).digest('hex')]));
+        if (JSON.stringify(currentHashes) !== JSON.stringify(record.baseHashes)) return sendJson(res, 409, { error: 'Los artefactos cambiaron desde la propuesta; se requiere una nueva reparación.' }, req);
+        const patches = record.proposal?.patches;
+        if (!Array.isArray(patches) || patches.length > 20) return sendJson(res, 422, { error: 'Propuesta de reparación inválida' }, req);
+        const artifacts = task.artifacts.map((artifact) => {
+          const patch = patches.find((item) => item.path === artifact.path);
+          return patch ? { ...artifact, content: patch.content, sha256: crypto.createHash('sha256').update(patch.content).digest('hex') } : artifact;
+        });
+        for (const patch of patches) if (!task.artifacts.some((artifact) => artifact.path === patch.path) || !patch.path.startsWith('src/') || typeof patch.content !== 'string') return sendJson(res, 422, { error: 'Parche fuera del alcance permitido' }, req);
+        const applied = taskEngine.applyApprovedArtifacts(task.id, artifacts, { actorId: userId, proposalId: body.proposalId });
+        repairApprovals.delete(body.proposalId);
+        return sendJson(res, 200, { applied: true, proposalId: body.proposalId, task: applied, requiresHumanApproval: false }, req);
       }
       if (engineExecuteMatch && method === 'POST') {
         if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para ejecutar una tarea' }, req);

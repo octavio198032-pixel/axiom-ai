@@ -20,6 +20,11 @@
 - Capability Manager: propuesta, revisión y aprobación separadas de la activación de permisos.
 - Fábrica de equipos dinámicos con tester independiente y permisos mínimos por riesgo.
 - Endpoints autenticados para inteligencia, impacto, verificación, memoria y scorecard.
+- API Engine integrada: plan, catálogo de capacidades, generación de scaffold, consulta de tarea y preflight.
+- Preflight determinista con rutas seguras, duplicados, límites de tamaño, secretos, estructura web y manifiesto SHA-256.
+- Model Router con selección por rol, riesgo, complejidad y tiers configurables.
+- Scaffold JSX protegido contra inyección de texto del prompt.
+- Suite completa: 68 pruebas automatizadas pasando.
 - Suite ampliada con pruebas de aplicación, Engine e inteligencia pasando.
 
 ## No habilitado todavía (no declarar como terminado)

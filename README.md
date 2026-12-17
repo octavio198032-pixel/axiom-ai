@@ -108,6 +108,11 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `GET /api/ai/scorecard` y `POST /api/ai/scorecard/events` (ranking por resultados reales)
 - `POST /api/capabilities/propose` y `POST /api/capabilities/:id/approve` (descubrimiento controlado de capacidades)
 - `POST /api/agent-factory/teams` (equipo dinámico con permisos mínimos)
+- `GET /api/engine/capabilities` (catálogo y política de activación)
+- `POST /api/engine/plan` (plan autenticado con capability plan)
+- `GET /api/engine/tasks/:id` (estado y sandbox de una tarea)
+- `POST /api/engine/tasks/:id/generate` (scaffold seguro)
+- `POST /api/engine/tasks/:id/verify` (preflight estático con manifiesto SHA-256)
 
 ### Descubrimiento controlado de modelos y habilidades
 

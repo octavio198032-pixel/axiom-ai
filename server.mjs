@@ -24,6 +24,9 @@ import { VerificationEngine } from './services/intelligence/verification-engine.
 import { ModelScorecardService } from './services/intelligence/model-scorecard.mjs';
 import { CapabilityManager } from './services/intelligence/capability-manager.mjs';
 import { DynamicAgentFactory } from './services/agents/dynamic-agent-factory.mjs';
+import { TaskEngine, generateWebScaffold } from './services/engine/task-engine.mjs';
+import { SandboxAdapter } from './services/engine/sandbox-adapter.mjs';
+import { PreflightVerificationEngine } from './services/verification/verification-engine.mjs';
 
 const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
 const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'dist');
@@ -103,8 +106,11 @@ export function createFullPlatformServer({
   modelScorecard = new ModelScorecardService(),
   capabilityManager = new CapabilityManager(),
   dynamicAgentFactory = new DynamicAgentFactory(),
+  taskEngine = null,
+  sandboxAdapter = new SandboxAdapter(),
+  preflightVerification = new PreflightVerificationEngine(),
 } = {}) {
-  authTeamService ??= new AuthTeamService({ pool, sessionSecret: SESSION_SECRET });
+  authTeamService ??= new AuthTeamService({ pool, sessionSecret });
   const proposalsStore = new Map();
   const aiOperationsStore = new Map();
   const budgetsStore = new Map();
@@ -112,6 +118,7 @@ export function createFullPlatformServer({
   const notificationsStore = new Map();
   const auditLogStore = new Map();
   const agentWorkflowsStore = new Map();
+  taskEngine ??= new TaskEngine({ capabilityManager });
   const effectiveAIAdministrator = aiAdministrator ?? new AIAdministrator({ providers: aiOrchestrator.providers, catalog: aiOrchestrator.catalog });
   const effectiveCapabilityDiscovery = capabilityDiscovery ?? new CapabilityDiscoveryManager({ providerResolver: (providerId) => aiOrchestrator.providers.some((provider) => provider.metadata().id === providerId) });
   const effectiveAgentOrchestrator = agentOrchestrator ?? new AgentOrchestrator({
@@ -316,12 +323,55 @@ export function createFullPlatformServer({
       const userId = claims.userId;
       const orgRole = claims.orgRole;
 
+      if (method === 'GET' && path === '/api/engine/capabilities') {
+        return sendJson(res, 200, { capabilities: capabilityManager.registry.list(), policy: { autoGrantExecution: false, networkAccess: 'denied_by_default', productionAccess: 'approval_required' } }, req);
+      }
+      if (method === 'POST' && path === '/api/engine/plan') {
+        if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para planificar una tarea' }, req);
+        const task = taskEngine.plan({ orgId, userId, prompt: body.prompt, target: body.target ?? 'web', projectId: body.projectId });
+        return sendJson(res, 201, { task, capabilityPlan: task.capabilityPlan, executionEnabled: false }, req);
+      }
+      const engineTaskMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)$/);
+      const engineGenerateMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/generate$/);
+      const engineVerifyMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/verify$/);
+      if (engineTaskMatch && method === 'GET') {
+        const task = taskEngine.get(engineTaskMatch[1], orgId);
+        return task ? sendJson(res, 200, { task, sandbox: sandboxAdapter.status(), executionEnabled: false }, req) : sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+      }
+      if (engineGenerateMatch && method === 'POST') {
+        const task = taskEngine.get(engineGenerateMatch[1], orgId);
+        if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+        taskEngine.transition(task.id, 'generating', userId);
+        const artifacts = generateWebScaffold({ name: body.name, prompt: task.prompt });
+        taskEngine.attachArtifacts(task.id, artifacts);
+        const generated = taskEngine.transition(task.id, 'generated', userId);
+        return sendJson(res, 200, { task: generated, artifacts, sandbox: sandboxAdapter.status(), executionEnabled: false }, req);
+      }
+      if (engineVerifyMatch && method === 'POST') {
+        const task = taskEngine.get(engineVerifyMatch[1], orgId);
+        if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+        if (task.state === 'generated') taskEngine.transition(task.id, 'validating', userId);
+        const report = preflightVerification.evaluate({ artifacts: task.artifacts, target: task.target });
+        const verifiedTask = taskEngine.attachVerification(task.id, report);
+        if (report.status === 'preflight_passed') taskEngine.transition(task.id, 'preflight_passed', userId);
+        return sendJson(res, 200, { task: taskEngine.get(task.id, orgId), verification: report, sandbox: sandboxAdapter.status(), executionEnabled: false }, req);
+      }
+
       if (method === 'POST' && path === '/api/intelligence/scan') {
         const files = validateWorkspaceFiles(body.files ?? []);
-        return sendJson(res, 200, projectIntelligence.scan({ files, goal: body.goal }), req);
+        const scan = projectIntelligence.scan({ files, goal: body.prompt ?? body.goal });
+        const capabilities = capabilityManager.analyze({ prompt: body.prompt ?? body.goal ?? '', target: body.target ?? 'web', files });
+        return sendJson(res, 200, { scan, capabilities, ...scan }, req);
       }
       if (method === 'POST' && path === '/api/intelligence/impact') {
-        const files = validateWorkspaceFiles(body.files ?? []);
+        const files = Array.isArray(body.files) && body.files.length ? validateWorkspaceFiles(body.files) : [];
+        if (!files.length && body.scan?.edges) {
+          const reverse = new Map();
+          for (const edge of body.scan.edges) { if (!reverse.has(edge.target ?? edge.to)) reverse.set(edge.target ?? edge.to, new Set()); reverse.get(edge.target ?? edge.to).add(edge.source ?? edge.from); }
+          const impacted = new Set(); const queue = [...(body.changedPaths ?? [])];
+          while (queue.length) { const current = queue.shift(); for (const dependent of reverse.get(current) ?? []) if (!impacted.has(dependent)) { impacted.add(dependent); queue.push(dependent); } }
+          return sendJson(res, 200, { changedPaths: body.changedPaths ?? [], impactedPaths: [...impacted].sort(), recommendedChecks: ['unit-tests', 'security-scan', 'build-check'], impactCount: impacted.size }, req);
+        }
         return sendJson(res, 200, projectIntelligence.impact({ files, changedPaths: body.changedPaths ?? [], goal: body.goal }), req);
       }
       if (method === 'POST' && path === '/api/verification/evaluate') {

@@ -1,9 +1,12 @@
 import { SastScannerService } from '../security/sast-scanner.mjs';
+import { PreflightVerificationEngine } from '../verification/verification-engine.mjs';
 
 export class VerificationEngine {
-  constructor({ scanner = new SastScannerService(), now = () => new Date() } = {}) { this.scanner = scanner; this.now = now; }
+  constructor({ scanner = new SastScannerService(), preflight = new PreflightVerificationEngine(), now = () => new Date() } = {}) { this.scanner = scanner; this.preflight = preflight; this.now = now; }
   evaluate({ files = [], acceptance = [], executionEvidence = null, baseline = null } = {}) {
     const checks = [];
+    const preflight = this.preflight.evaluate({ artifacts: files, target: 'web' });
+    if (preflight.findings.length) checks.push({ id: 'preflight', passed: preflight.passed, findings: preflight.findings, manifest: preflight.manifest });
     const pathsSafe = files.every((file) => typeof file?.path === 'string' && file.path.length > 0 && !file.path.startsWith('/') && !file.path.split('/').includes('..'));
     checks.push({ id: 'structure', passed: pathsSafe && files.length > 0, evidence: `${files.length} archivos con rutas relativas` });
     const security = this.scanner.scanFiles(files);

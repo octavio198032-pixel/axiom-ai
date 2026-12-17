@@ -106,6 +106,8 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `POST /api/verification/evaluate` (verificación independiente sin aprobaciones falsas)
 - `GET|POST /api/memory` (memoria técnica por organización/proyecto)
 - `GET /api/ai/scorecard` y `POST /api/ai/scorecard/events` (ranking por resultados reales)
+- `POST /api/capabilities/propose` y `POST /api/capabilities/:id/approve` (descubrimiento controlado de capacidades)
+- `POST /api/agent-factory/teams` (equipo dinámico con permisos mínimos)
 
 ### Descubrimiento controlado de modelos y habilidades
 
@@ -274,3 +276,5 @@ El Engine se incorpora como capa segura y aditiva sobre la arquitectura persiste
 ## Diferenciadores de AXIOM Intelligence
 
 AXIOM no se limita a generar código desde un prompt. El núcleo de inteligencia ahora puede construir un mapa técnico, detectar tecnologías y archivos de prueba, calcular el impacto transitivo de un cambio y recomendar validaciones. La capa de verificación independiente separa el código generado de la evidencia: nunca aprueba una entrega sin build, pruebas y seguridad ejecutados por un runner confiable. La memoria técnica conserva decisiones y soluciones por proyecto, y el scorecard compara modelos por resultados observados en vez de basarse únicamente en marketing del proveedor.
+
+El **Capability Manager** propone habilidades según el proyecto y la instrucción, pero mantiene separadas detección, aprobación y permisos. La **Dynamic Agent Factory** forma equipos temporales, evita duplicar roles, añade un tester independiente y desactiva red y producción por defecto.

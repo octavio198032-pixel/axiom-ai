@@ -22,6 +22,8 @@ import { ProjectIntelligenceService } from './services/intelligence/project-inte
 import { TechnicalMemoryService } from './services/intelligence/technical-memory.mjs';
 import { VerificationEngine } from './services/intelligence/verification-engine.mjs';
 import { ModelScorecardService } from './services/intelligence/model-scorecard.mjs';
+import { CapabilityManager } from './services/intelligence/capability-manager.mjs';
+import { DynamicAgentFactory } from './services/agents/dynamic-agent-factory.mjs';
 
 const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
 const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'dist');
@@ -99,6 +101,8 @@ export function createFullPlatformServer({
   technicalMemory = new TechnicalMemoryService(),
   verificationEngine = new VerificationEngine(),
   modelScorecard = new ModelScorecardService(),
+  capabilityManager = new CapabilityManager(),
+  dynamicAgentFactory = new DynamicAgentFactory(),
 } = {}) {
   authTeamService ??= new AuthTeamService({ pool, sessionSecret: SESSION_SECRET });
   const proposalsStore = new Map();
@@ -340,6 +344,19 @@ export function createFullPlatformServer({
       }
       if (method === 'GET' && path === '/api/ai/scorecard') {
         return sendJson(res, 200, { ranking: modelScorecard.rank({ orgId, taskType: url.searchParams.get('taskType') }), methodology: 'Resultados observados: éxito, pruebas, regresiones, reparaciones, costo y latencia' }, req);
+      }
+      if (method === 'POST' && path === '/api/capabilities/propose') {
+        const files = body.files ? validateWorkspaceFiles(body.files) : [];
+        const intelligence = files.length ? projectIntelligence.scan({ files, goal: body.goal }) : null;
+        return sendJson(res, 201, capabilityManager.propose({ orgId, projectId: body.projectId, prompt: body.prompt ?? body.goal, intelligence }), req);
+      }
+      const capabilityMatch = path.match(/^\/api\/capabilities\/([^/]+)\/approve$/);
+      if (method === 'POST' && capabilityMatch) {
+        return sendJson(res, 200, capabilityManager.approve({ orgId, proposalId: capabilityMatch[1], actorRole: orgRole }), req);
+      }
+      if (method === 'POST' && path === '/api/agent-factory/teams') {
+        if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para formar un equipo de agentes' }, req);
+        return sendJson(res, 201, dynamicAgentFactory.createTeam({ orgId, taskId: body.taskId, skills: body.skills ?? [], approvalsRequired: body.approvalsRequired ?? [] }), req);
       }
 
       if (method === 'GET' && path === '/api/ai/admin/models') {

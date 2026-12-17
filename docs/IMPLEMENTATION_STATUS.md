@@ -17,6 +17,8 @@
 - Verificación independiente con decisión explícita: `approved`, `requires_execution` o `rejected`.
 - Memoria técnica aislada por organización/proyecto y búsqueda por contenido/tags.
 - Scorecard de modelos por éxito, pruebas, regresiones, reparaciones, costo y latencia.
+- Capability Manager: propuesta, revisión y aprobación separadas de la activación de permisos.
+- Fábrica de equipos dinámicos con tester independiente y permisos mínimos por riesgo.
 - Endpoints autenticados para inteligencia, impacto, verificación, memoria y scorecard.
 - Suite ampliada con pruebas de aplicación, Engine e inteligencia pasando.
 
@@ -30,6 +32,7 @@
 - Agente local Windows y sincronización segura nube-escritorio.
 - Autorización completa por membresía de proyecto y revisión integral de políticas RLS existentes.
 - Persistencia PostgreSQL de la memoria técnica, scorecard y resultados de verificación.
+- Activación conectada a un registry persistente de capacidades y permisos por proyecto.
 
 ## Criterio para activar ejecución
 No configurar `AXIOM_SANDBOX_RUNNER_URL` hasta desplegar un servicio de ejecución aislado y auditado. Debe imponer límites de CPU, memoria, disco, tiempo, procesos, red saliente, credenciales efímeras y destrucción de workspace. El API actual no ejecuta código generado.

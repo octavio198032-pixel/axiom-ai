@@ -22,10 +22,10 @@ export class AgentOrchestrator {
     this.workflowStore = workflowStore;
   }
 
-  createWorkflow({ organizationId, projectId = 'default-project', goal, mode = 'automatic', workflowId = crypto.randomUUID(), limits = {} } = {}) {
+  createWorkflow({ organizationId, projectId = 'default-project', goal, mode = 'automatic', workflowId = crypto.randomUUID(), limits = {}, plannedTasks = null } = {}) {
     if (!organizationId || !goal) throw new Error('organizationId y goal son obligatorios.');
     if (!['automatic', 'supervised', 'manual'].includes(mode)) throw new Error(`Modo inválido: ${mode}.`);
-    const plan = /inventario|inventory/i.test(goal) ? buildInventoryTaskPlan({ id: workflowId, mode }) : this.genericPlan(workflowId, mode);
+    const plan = plannedTasks ?? (/inventario|inventory/i.test(goal) ? buildInventoryTaskPlan({ id: workflowId, mode }) : this.genericPlan(workflowId, mode));
     plan.forEach((task) => {
       this.skillRegistry.assertAllowed(task.skill, mode);
       this.agentRegistry.assertCanRun(task.agentId, task.skill);

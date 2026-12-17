@@ -11,3 +11,11 @@ logs/
 .vscode/
 .idea/
 npm-debug.log*
+**/target/
+**/__pycache__/
+**/*.py[cod]
+.venv/
+.pytest_cache/
+
+# Python package metadata
+**/*.egg-info/

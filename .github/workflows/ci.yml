@@ -17,7 +17,7 @@ jobs:
   quality:
     name: quality
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/axiom
       DB_SSL: 'false'
@@ -44,16 +44,41 @@ jobs:
           node-version: 20
           cache: npm
 
-      - name: Install dependencies
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Node dependencies
         run: npm ci
+
+      - name: Install Python orchestrator
+        run: python -m pip install -e services/python_orchestrator
 
       - name: Apply database migrations
         run: npm run db:migrate
 
-      - name: Run tests
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path engine/axiom-engine/Cargo.toml -- --check
+
+      - name: Test Python orchestrator
+        run: npm run test:python
+
+      - name: Test Rust analysis engine
+        run: npm run test:rust
+
+      - name: Build Rust engine for Node integration tests
+        run: |
+          cargo build --manifest-path engine/axiom-engine/Cargo.toml
+          echo "RUST_ENGINE_BIN=$GITHUB_WORKSPACE/engine/axiom-engine/target/debug/axiom-engine" >> "$GITHUB_ENV"
+
+      - name: Run Node tests
         run: npm test
 
-      - name: Check configured modules
+      - name: Check configured JavaScript modules
         run: npm run check
 
       - name: Check all JavaScript modules
@@ -64,7 +89,7 @@ jobs:
             node --check "$file"
           done < <(find . -name '*.mjs' -not -path './node_modules/*' -print)
 
-      - name: Build frontend
+      - name: Build frontend and typecheck TypeScript
         run: npm run build
 
       - name: Check repository whitespace

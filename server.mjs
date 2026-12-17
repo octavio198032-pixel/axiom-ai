@@ -16,6 +16,9 @@ import { RateLimiter } from './src/shared/security/rate-limiter.mjs';
 import { AIAdministrator, CapabilityDiscoveryManager, createAIOrchestrator } from './src/modules/ai-orchestration/index.mjs';
 import { AgentOrchestrator } from './src/modules/agent-orchestration/index.mjs';
 import { PostgresPlatformStore } from './services/persistence/postgres-platform-store.mjs';
+import { createPythonWorkflowPlanner } from './services/analysis/python-workflow-planner.mjs';
+import { createRustAnalysisClient } from './services/analysis/rust-engine-client.mjs';
+import { mergeStaticAnalysisReports } from './services/analysis/hybrid-code-analysis.mjs';
 import { TaskGraph } from './src/modules/agent-orchestration/domain/task-graph.mjs';
 import { WorkflowStateMachine } from './src/modules/agent-orchestration/domain/workflow-state-machine.mjs';
 
@@ -91,6 +94,8 @@ export function createFullPlatformServer({
   aiAdministrator = null,
   capabilityDiscovery = null,
   agentOrchestrator = null,
+  pythonWorkflowPlanner = createPythonWorkflowPlanner(),
+  rustAnalysisClient = createRustAnalysisClient(),
 } = {}) {
   authTeamService ??= new AuthTeamService({ pool, sessionSecret: SESSION_SECRET });
   const proposalsStore = new Map();
@@ -100,6 +105,11 @@ export function createFullPlatformServer({
   const notificationsStore = new Map();
   const auditLogStore = new Map();
   const agentWorkflowsStore = new Map();
+  const persistWorkflow = (workflow) => {
+    if (!platformStore) return Promise.resolve(null);
+    if (typeof platformStore.save === 'function') return platformStore.save(workflow);
+    return platformStore.createOrUpdateWorkflow(workflow);
+  };
   const effectiveAIAdministrator = aiAdministrator ?? new AIAdministrator({ providers: aiOrchestrator.providers, catalog: aiOrchestrator.catalog });
   const effectiveCapabilityDiscovery = capabilityDiscovery ?? new CapabilityDiscoveryManager({ providerResolver: (providerId) => aiOrchestrator.providers.some((provider) => provider.metadata().id === providerId) });
   const effectiveAgentOrchestrator = agentOrchestrator ?? new AgentOrchestrator({
@@ -336,10 +346,19 @@ export function createFullPlatformServer({
       const agentWorkflowMatch = path.match(/^\/api\/agent-workflows\/([^/]+)(?:\/run)?$/);
       if (method === 'POST' && path === '/api/agent-workflows') {
         if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para crear workflows multiagente' }, req);
-        const workflow = effectiveAgentOrchestrator.createWorkflow({ organizationId: orgId, projectId: body.projectId ?? 'default-project', goal: body.goal, mode: body.mode ?? 'automatic', limits: body.limits });
+        const workflowId = crypto.randomUUID();
+        let plannedTasks = null;
+        if (pythonWorkflowPlanner) {
+          try {
+            plannedTasks = await pythonWorkflowPlanner({ workflowId, goal: body.goal, mode: body.mode ?? 'automatic', maxTasks: body.limits?.maxTasks ?? 8 });
+          } catch {
+            addAuditEvent(orgId, { actorUserId: userId, action: 'agent.workflow.planner_fallback', resourceId: workflowId, metadata: { planner: 'python', reason: 'unavailable_or_invalid_response' } });
+          }
+        }
+        const workflow = effectiveAgentOrchestrator.createWorkflow({ workflowId, plannedTasks, organizationId: orgId, projectId: body.projectId ?? 'default-project', goal: body.goal, mode: body.mode ?? 'automatic', limits: body.limits });
         workflow.createdBy = userId;
         agentWorkflowsStore.set(`${orgId}:${workflow.id}`, workflow);
-        if (platformStore) await platformStore.createOrUpdateWorkflow(workflow);
+        if (platformStore) await persistWorkflow(workflow);
         addAuditEvent(orgId, { actorUserId: userId, action: 'agent.workflow.created', resourceId: workflow.id, projectId: workflow.projectId, metadata: { mode: workflow.mode, taskCount: workflow.tasks.list().length } });
         return sendJson(res, 201, serializeAgentWorkflow(workflow), req);
       }
@@ -356,7 +375,7 @@ export function createFullPlatformServer({
         if (workflow.mode === 'manual' && body.confirm !== true) return sendJson(res, 409, { error: 'El modo manual requiere confirmación explícita para ejecutar el workflow.' }, req);
         const result = await effectiveAgentOrchestrator.run(workflow);
         agentWorkflowsStore.set(`${orgId}:${workflow.id}`, result);
-        if (platformStore) await platformStore.createOrUpdateWorkflow(result);
+        if (platformStore) await persistWorkflow(result);
         addAuditEvent(orgId, { actorUserId: userId, action: 'agent.workflow.executed', resourceId: workflow.id, projectId: workflow.projectId, metadata: { status: result.status, repairAttempts: result.repairAttempts } });
         return sendJson(res, 200, serializeAgentWorkflow(result), req);
       }
@@ -655,7 +674,16 @@ export function createFullPlatformServer({
         const projectId = body.projectId ?? crypto.randomUUID();
         const project = await ensureProject(orgId, projectId, { name: body.name, repoUrl: body.repoUrl, owner: userId });
         const astGraph = buildProjectAstGraph(files);
-        const sastReport = sastScanner.scanFiles(files, activeLang);
+        let sastReport = sastScanner.scanFiles(files, activeLang);
+        if (rustAnalysisClient) {
+          try {
+            const rustReport = await rustAnalysisClient(files);
+            sastReport = mergeStaticAnalysisReports(sastReport, rustReport);
+          } catch (error) {
+            console.error('Rust analysis engine failed:', error.message);
+            return sendJson(res, 503, { error: activeLang === 'en' ? 'The configured Rust analysis engine is unavailable.' : 'El motor de análisis Rust configurado no está disponible.' }, req);
+          }
+        }
         const snapshots = snapshotService.seedInitialBranch(projectId, userId);
 
         const proposalId = crypto.randomUUID();

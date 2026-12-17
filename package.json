@@ -5,16 +5,20 @@
   "scripts": {
     "start": "node server.mjs",
     "dev": "vite",
-    "build": "vite build",
+    "build": "npm run typecheck && vite build",
     "preview": "vite preview",
     "test": "node --test $(find test -type f -name '*.test.mjs' -print)",
     "test:unit": "node --test $(find test/unit -type f -name '*.test.mjs' -print)",
     "test:integration": "node --test $(find test/integration -type f -name '*.test.mjs' -print)",
     "test:contract": "node --test $(find test/contract -type f -name '*.test.mjs' -print)",
     "test:e2e": "node --test test/platform-e2e.test.mjs",
+    "test:python": "python3 -m unittest discover -s services/python_orchestrator/tests -v",
+    "test:rust": "cargo test --manifest-path engine/axiom-engine/Cargo.toml",
+    "test:all": "npm test && npm run test:python && npm run test:rust && npm run typecheck && npm run build",
     "check": "node --check server.mjs && node --check src/app/index.mjs && node --check src/app/database.mjs && node --check src/modules/ai-orchestration/index.mjs && node --check src/modules/agent-orchestration/index.mjs && node --check scripts/healthcheck.mjs && node --check scripts/migrate.mjs",
     "healthcheck": "node scripts/healthcheck.mjs",
-    "db:migrate": "node scripts/migrate.mjs"
+    "db:migrate": "node scripts/migrate.mjs",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "pg": "^8.13.0",
@@ -22,7 +26,10 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
     "vite": "^8.4.4"
   }
 }

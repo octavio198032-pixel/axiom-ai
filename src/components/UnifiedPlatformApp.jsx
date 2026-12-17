@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AIUsagePanel } from './AIUsagePanel.jsx';
 import { AgentWorkflowPanel } from './AgentWorkflowPanel.jsx';
+import { requestJson } from '../platform/api-client.ts';
 
 const COPY = {
   es: {
@@ -59,9 +60,7 @@ export function UnifiedPlatformApp({ apiBaseUrl = 'http://localhost:3000' }) {
     event.preventDefault(); setErrorMsg(null);
     const endpoint = authMode === 'login' ? '/api/auth/login' : '/api/auth/register';
     try {
-      const response = await fetch(`${apiBaseUrl}${endpoint}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-lang': lang }, body: JSON.stringify({ email, displayName, password, lang }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
+      const data = await requestJson(apiBaseUrl, endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-lang': lang }, body: JSON.stringify({ email, displayName, password, lang }) });
       setSession(data);
     } catch (error) { setErrorMsg(error.message); }
   }
@@ -69,9 +68,7 @@ export function UnifiedPlatformApp({ apiBaseUrl = 'http://localhost:3000' }) {
   async function handleAnalyze() {
     setErrorMsg(null);
     try {
-      const response = await fetch(`${apiBaseUrl}/api/workspace/analyze`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}`, 'x-lang': lang }, body: JSON.stringify({ files: [{ path: 'src/service.mjs', content: sourceCode }], lang }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
+      const data = await requestJson(apiBaseUrl, '/api/workspace/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}`, 'x-lang': lang }, body: JSON.stringify({ files: [{ path: sourceFileName, content: sourceCode }], lang }) });
       setWorkspaceData(data); setActiveTab('workspace');
     } catch (error) { setErrorMsg(error.message); }
   }
@@ -109,9 +106,7 @@ export function UnifiedPlatformApp({ apiBaseUrl = 'http://localhost:3000' }) {
   async function handleWorkspaceAssist(action) {
     setErrorMsg(null); setWorkspaceAiBusy(true);
     try {
-      const response = await fetch(`${apiBaseUrl}/api/workspace/assist`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}`, 'x-lang': lang }, body: JSON.stringify({ action, projectId: workspaceData?.projectId ?? 'default-project', files: [{ path: 'src/service.mjs', content: sourceCode }], ast: workspaceData?.astGraph, sast: workspaceData?.sast, proposal: workspaceData?.proposal, lang }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
+      const data = await requestJson(apiBaseUrl, '/api/workspace/assist', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}`, 'x-lang': lang }, body: JSON.stringify({ action, projectId: workspaceData?.projectId ?? 'default-project', files: [{ path: sourceFileName, content: sourceCode }], ast: workspaceData?.astGraph, sast: workspaceData?.sast, proposal: workspaceData?.proposal, lang }) });
       setWorkspaceAi(data);
     } catch (error) { setErrorMsg(error.message); } finally { setWorkspaceAiBusy(false); }
   }
@@ -119,9 +114,7 @@ export function UnifiedPlatformApp({ apiBaseUrl = 'http://localhost:3000' }) {
   async function handleAddMember(event) {
     event.preventDefault();
     try {
-      const response = await fetch(`${apiBaseUrl}/api/projects/default-project/members`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}`, 'x-lang': lang }, body: JSON.stringify({ email: newMemberEmail, role: newMemberRole, lang }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
+      const data = await requestJson(apiBaseUrl, '/api/projects/default-project/members', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}`, 'x-lang': lang }, body: JSON.stringify({ email: newMemberEmail, role: newMemberRole, lang }) });
       setMembers((current) => [...current, data.participant]); setNewMemberEmail('');
     } catch (error) { setErrorMsg(error.message); }
   }

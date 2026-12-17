@@ -270,3 +270,24 @@ El panel **Agentes / Agent Control** incluye acciones operativas adicionales:
 - **Exportar**: descarga el estado visible del workflow como `axiom-workflow-<id>.json`, incluyendo tareas, estados, auditoría, validaciones, reparaciones, artefactos y costo registrado.
 
 Estas acciones no permiten saltar las políticas del backend: autenticación, RBAC, límites de costo, validación independiente y controles de aprobación continúan aplicándose en los endpoints protegidos.
+
+## Arquitectura híbrida (desarrollo incremental)
+
+La interfaz conserva React y ahora usa una entrada y un cliente REST tipados en TypeScript. El control plane HTTP sigue siendo Node.js; la planificación de workflows puede delegarse al servicio Python/FastAPI y el análisis estático puede complementarse con el motor Rust. PostgreSQL continúa siendo el almacén persistente configurado por organización. El mapa de contratos, configuración y límites está en [`docs/ARQUITECTURA_HIBRIDA.md`](docs/ARQUITECTURA_HIBRIDA.md).
+
+Para ejecutar y probar cada capa localmente:
+
+```bash
+npm ci
+npm run test:all
+python -m pip install -e services/python_orchestrator
+uvicorn services.python_orchestrator.app:app --host 127.0.0.1 --port 8010
+cargo test --manifest-path engine/axiom-engine/Cargo.toml
+cargo build --release --manifest-path engine/axiom-engine/Cargo.toml
+AXIOM_PYTHON_ORCHESTRATOR_URL=http://127.0.0.1:8010 \
+RUST_ENGINE_BIN="$PWD/engine/axiom-engine/target/release/axiom-engine" npm start
+```
+
+Para levantar API, PostgreSQL y planificador en Docker Compose, define `POSTGRES_PASSWORD` y un secreto de sesión seguro en `.env`; después ejecuta `docker compose up --build`. La contraseña de PostgreSQL debe estar codificada para URL si contiene caracteres reservados porque se construye `DATABASE_URL` desde Compose.
+
+La integración con Rust y Python es opcional fuera de Compose. El plan Python pasa por validación de skills y agentes en el control plane; si no está disponible, se usa el plan local y se registra el fallback. Si Rust está configurado pero falla, el análisis responde con error y no degrada silenciosamente el control. **Rust analiza texto: todavía no ejecuta código de usuarios.** No están completados el aislamiento real por contenedor/microVM, la verificación RLS con roles de producción ni la conversión completa de componentes JSX a TypeScript.

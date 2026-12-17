@@ -1,3 +1,4 @@
+import { serializeWorkflow } from '../../src/modules/agent-orchestration/infrastructure/workflow-store.mjs';
 import crypto from 'node:crypto';
 
 function mapBudget(row) {
@@ -119,6 +120,25 @@ export class PostgresPlatformStore {
   constructor(pool) {
     if (!pool) throw new Error('PostgresPlatformStore requiere un pool.');
     this.pool = pool;
+    this.workflowSaveQueues = new Map();
+  }
+
+  async save(workflow) {
+    const snapshot = serializeWorkflow(workflow);
+    const key = `${snapshot.organizationId}:${snapshot.id}`;
+    const previous = this.workflowSaveQueues.get(key) ?? Promise.resolve();
+    const pending = previous.catch(() => {}).then(() => this.createOrUpdateWorkflow(snapshot));
+    this.workflowSaveQueues.set(key, pending);
+    try {
+      return await pending;
+    } finally {
+      if (this.workflowSaveQueues.get(key) === pending) this.workflowSaveQueues.delete(key);
+    }
+  }
+
+  async get(workflowId, organizationId) {
+    if (!organizationId) throw new Error('organizationId es obligatorio para leer un workflow.');
+    return this.getWorkflow(organizationId, workflowId);
   }
 
   async getOrCreateProject(orgId, project = {}, createdBy = null) {

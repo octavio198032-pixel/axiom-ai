@@ -1,9 +1,9 @@
 name: CI
 
 on:
-  pull_request:
-    branches: [main]
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
 
 permissions:
@@ -17,7 +17,23 @@ jobs:
   quality:
     name: quality
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/axiom
+      DB_SSL: 'false'
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: axiom
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d axiom"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -31,16 +47,25 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Apply database migrations
+        run: npm run db:migrate
+
       - name: Run tests
         run: npm test
 
-      - name: Check JavaScript modules
+      - name: Check configured modules
+        run: npm run check
+
+      - name: Check all JavaScript modules
         shell: bash
         run: |
           set -euo pipefail
           while IFS= read -r file; do
             node --check "$file"
           done < <(find . -name '*.mjs' -not -path './node_modules/*' -print)
+
+      - name: Build frontend
+        run: npm run build
 
       - name: Check repository whitespace
         run: git diff --check

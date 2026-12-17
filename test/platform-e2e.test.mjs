@@ -177,12 +177,15 @@ test('Seguridad: el login no permite cambiar de organización en memoria', async
     password: 'Password2026!',
     orgId: 'org-a',
   });
-  const login = await auth.login({
-    email: 'tenant-a@example.com',
-    password: 'Password2026!',
-    orgId: 'org-b',
-  });
-  assert.equal(login.user.orgId, registered.user.orgId);
+  assert.equal(registered.user.orgId, 'org-a');
+  await assert.rejects(
+    auth.login({
+      email: 'tenant-a@example.com',
+      password: 'Password2026!',
+      orgId: 'org-b',
+    }),
+    (error) => error.statusCode === 403,
+  );
 });
 
 test('Seguridad: developer no puede forzar override y owner queda bloqueado sin gates', async (t) => {

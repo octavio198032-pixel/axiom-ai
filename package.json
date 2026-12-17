@@ -4,10 +4,25 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test test/*.test.mjs"
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test $(find test -type f -name '*.test.mjs' -print)",
+    "test:unit": "node --test $(find test/unit -type f -name '*.test.mjs' -print)",
+    "test:integration": "node --test $(find test/integration -type f -name '*.test.mjs' -print)",
+    "test:contract": "node --test $(find test/contract -type f -name '*.test.mjs' -print)",
+    "test:e2e": "node --test test/platform-e2e.test.mjs",
+    "check": "node --check server.mjs && node --check src/app/index.mjs && node --check src/app/database.mjs && node --check src/modules/ai-orchestration/index.mjs && node --check src/modules/agent-orchestration/index.mjs && node --check scripts/healthcheck.mjs && node --check scripts/migrate.mjs",
+    "healthcheck": "node scripts/healthcheck.mjs",
+    "db:migrate": "node scripts/migrate.mjs"
   },
   "dependencies": {
     "pg": "^8.13.0",
-    "react": "^18.3.1"
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "vite": "^8.4.4"
   }
 }

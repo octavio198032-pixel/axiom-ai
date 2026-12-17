@@ -139,21 +139,27 @@ ALTER TABLE ai_proposals FORCE ROW LEVEL SECURITY;
 ALTER TABLE credit_ledger ENABLE ROW LEVEL SECURITY;
 ALTER TABLE credit_ledger FORCE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS p_org_members_isolation ON org_members;
 CREATE POLICY p_org_members_isolation ON org_members
   USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
 
+DROP POLICY IF EXISTS p_projects_isolation ON projects;
 CREATE POLICY p_projects_isolation ON projects
   USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
 
+DROP POLICY IF EXISTS p_participants_isolation ON project_participants;
 CREATE POLICY p_participants_isolation ON project_participants
   USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
 
+DROP POLICY IF EXISTS p_snapshots_isolation ON sandbox_snapshots;
 CREATE POLICY p_snapshots_isolation ON sandbox_snapshots
   USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
 
+DROP POLICY IF EXISTS p_proposals_isolation ON ai_proposals;
 CREATE POLICY p_proposals_isolation ON ai_proposals
   USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
 
+DROP POLICY IF EXISTS p_ledger_isolation ON credit_ledger;
 CREATE POLICY p_ledger_isolation ON credit_ledger
   USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
 
@@ -169,3 +175,154 @@ CREATE POLICY p_audit_org_isolation ON immutable_audit_logs
 -- Evita que las referencias de participantes crucen organizaciones.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_org_id_id ON projects(org_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_id_email ON users(id, email);
+
+
+-- 8. Operaciones AI persistentes
+CREATE TABLE IF NOT EXISTS ai_operations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  operation_id UUID NOT NULL UNIQUE,
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  project_id UUID REFERENCES projects(id) ON DELETE SET NULL,
+  task TEXT NOT NULL DEFAULT 'general',
+  action TEXT,
+  status TEXT NOT NULL DEFAULT 'running'
+    CHECK (status IN ('running', 'completed', 'failed', 'cancelled')),
+  provider TEXT,
+  model TEXT,
+  input_tokens INTEGER NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+  output_tokens INTEGER NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+  estimated_cost_usd NUMERIC(14, 6) NOT NULL DEFAULT 0 CHECK (estimated_cost_usd >= 0),
+  fallback_used BOOLEAN NOT NULL DEFAULT false,
+  routing JSONB NOT NULL DEFAULT '{}'::jsonb,
+  request_metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  response_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  result_text TEXT,
+  error_code TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  completed_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (status <> 'completed' OR completed_at IS NOT NULL)
+);
+
+-- 9. Presupuesto por organización
+CREATE TABLE IF NOT EXISTS budgets (
+  org_id UUID PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE,
+  monthly_budget_usd NUMERIC(14, 6) NOT NULL DEFAULT 250 CHECK (monthly_budget_usd >= 0),
+  daily_budget_usd NUMERIC(14, 6) NOT NULL DEFAULT 15 CHECK (daily_budget_usd >= 0),
+  max_operation_cost_usd NUMERIC(14, 6) NOT NULL DEFAULT 1 CHECK (max_operation_cost_usd >= 0),
+  require_approval_above_usd NUMERIC(14, 6) NOT NULL DEFAULT 0.5 CHECK (require_approval_above_usd >= 0),
+  allowed_providers JSONB NOT NULL DEFAULT '["openai", "anthropic", "google"]'::jsonb,
+  blocked_models JSONB NOT NULL DEFAULT '[]'::jsonb,
+  alert_thresholds JSONB NOT NULL DEFAULT '[50, 80, 100]'::jsonb,
+  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (jsonb_typeof(allowed_providers) = 'array'),
+  CHECK (jsonb_typeof(blocked_models) = 'array'),
+  CHECK (jsonb_typeof(alert_thresholds) = 'array')
+);
+
+-- 10. Notificaciones
+CREATE TABLE IF NOT EXISTS notifications (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  project_id UUID REFERENCES projects(id) ON DELETE SET NULL,
+  operation_id UUID REFERENCES ai_operations(operation_id) ON DELETE SET NULL,
+  type TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'info'
+    CHECK (severity IN ('info', 'success', 'warning', 'error', 'critical')),
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  read BOOLEAN NOT NULL DEFAULT false,
+  read_at TIMESTAMPTZ,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (read = false OR read_at IS NOT NULL)
+);
+
+-- 11. Workflows multiagente
+CREATE TABLE IF NOT EXISTS workflows (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  project_id UUID REFERENCES projects(id) ON DELETE SET NULL,
+  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  goal TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'automatic'
+    CHECK (mode IN ('automatic', 'supervised', 'manual')),
+  status TEXT NOT NULL DEFAULT 'draft'
+    CHECK (status IN ('draft', 'planned', 'executing', 'validating', 'repairing', 'revalidating', 'ready_for_approval', 'delivered', 'completed', 'blocked', 'needs_review', 'stopped')),
+  repair_attempts INTEGER NOT NULL DEFAULT 0 CHECK (repair_attempts >= 0),
+  validation_rounds INTEGER NOT NULL DEFAULT 0 CHECK (validation_rounds >= 0),
+  cost_usd NUMERIC(14, 6) NOT NULL DEFAULT 0 CHECK (cost_usd >= 0),
+  stop_reason TEXT,
+  limits JSONB NOT NULL DEFAULT '{"maxRepairAttempts":3,"maxValidationRounds":5,"maxWorkflowCostUsd":10,"maxDurationMinutes":30,"maxParallelAgents":4}'::jsonb,
+  tasks JSONB NOT NULL DEFAULT '[]'::jsonb,
+  state_machine JSONB NOT NULL DEFAULT '{}'::jsonb,
+  audit JSONB NOT NULL DEFAULT '[]'::jsonb,
+  findings JSONB NOT NULL DEFAULT '[]'::jsonb,
+  artifacts JSONB NOT NULL DEFAULT '[]'::jsonb,
+  last_validation JSONB,
+  contract_validation JSONB,
+  approved_actions JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  started_at TIMESTAMPTZ,
+  completed_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (jsonb_typeof(limits) = 'object'),
+  CHECK (jsonb_typeof(tasks) = 'array'),
+  CHECK (jsonb_typeof(audit) = 'array'),
+  CHECK (jsonb_typeof(findings) = 'array'),
+  CHECK (jsonb_typeof(artifacts) = 'array'),
+  CHECK (jsonb_typeof(approved_actions) = 'array')
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_operations_org_created ON ai_operations(org_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_operations_org_status ON ai_operations(org_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_budgets_updated ON budgets(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_org_created ON notifications(org_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(org_id, created_at DESC) WHERE read = false;
+CREATE INDEX IF NOT EXISTS idx_workflows_org_status ON workflows(org_id, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_workflows_tasks_gin ON workflows USING GIN (tasks);
+
+CREATE OR REPLACE FUNCTION set_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+  NEW.updated_at = now();
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_ai_operations_updated_at ON ai_operations;
+CREATE TRIGGER trg_ai_operations_updated_at BEFORE UPDATE ON ai_operations FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+DROP TRIGGER IF EXISTS trg_budgets_updated_at ON budgets;
+CREATE TRIGGER trg_budgets_updated_at BEFORE UPDATE ON budgets FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+DROP TRIGGER IF EXISTS trg_workflows_updated_at ON workflows;
+CREATE TRIGGER trg_workflows_updated_at BEFORE UPDATE ON workflows FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+ALTER TABLE ai_operations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_operations FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS p_ai_operations_org_isolation ON ai_operations;
+CREATE POLICY p_ai_operations_org_isolation ON ai_operations
+  USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
+
+ALTER TABLE budgets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE budgets FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS p_budgets_org_isolation ON budgets;
+CREATE POLICY p_budgets_org_isolation ON budgets
+  USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
+
+ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE notifications FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS p_notifications_org_isolation ON notifications;
+CREATE POLICY p_notifications_org_isolation ON notifications
+  USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
+
+ALTER TABLE workflows ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workflows FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS p_workflows_org_isolation ON workflows;
+CREATE POLICY p_workflows_org_isolation ON workflows
+  USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());

@@ -128,7 +128,7 @@ export function createFullPlatformServer({
   const effectiveAgentOrchestrator = agentOrchestrator ?? new AgentOrchestrator({
     workflowStore: platformStore ?? undefined,
     executor: async ({ workflow, task, agent }) => {
-      const hasConfiguredProvider = aiOrchestrator.providers?.some((provider) => typeof provider.isConfigured !== 'function' || provider.isConfigured());
+      const hasConfiguredProvider = !Array.isArray(aiOrchestrator.providers) || aiOrchestrator.providers.some((provider) => typeof provider.isConfigured !== 'function' || provider.isConfigured());
       if (!hasConfiguredProvider) {
         return { text: `Resultado determinista de prueba para ${agent.id}: ${task.title}`, artifacts: [], costUsd: 0, routing: { selectionMode: 'deterministic-test-fallback', fallbackUsed: false } };
       }

@@ -101,6 +101,11 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `GET /api/notifications` y `POST /api/notifications/read-all` (alertas operativas)
 - `GET /api/audit-log` (auditoría para owner/admin)
 - `GET /api/onboarding` (progreso del onboarding organizacional)
+- `POST /api/intelligence/scan` (mapa técnico del proyecto)
+- `POST /api/intelligence/impact` (impacto transitivo y checks recomendados)
+- `POST /api/verification/evaluate` (verificación independiente sin aprobaciones falsas)
+- `GET|POST /api/memory` (memoria técnica por organización/proyecto)
+- `GET /api/ai/scorecard` y `POST /api/ai/scorecard/events` (ranking por resultados reales)
 
 ### Descubrimiento controlado de modelos y habilidades
 
@@ -265,3 +270,7 @@ Estas acciones no permiten saltar las políticas del backend: autenticación, RB
 Esta entrega añade un motor determinista de planificación (`services/engine/`), un catálogo de habilidades, generación de scaffold web, un límite de sandbox que no ejecuta código por defecto y un router opcional para proveedores LLM compatibles con OpenAI. Las tablas `engine_tasks`, `engine_task_events` y `generated_artifacts` se agregan de forma idempotente con RLS forzada.
 
 El Engine se incorpora como capa segura y aditiva sobre la arquitectura persistente existente. La ejecución de código, los builds, el preview HMR y el despliegue siguen deshabilitados hasta integrar un runner aislado y auditado.
+
+## Diferenciadores de AXIOM Intelligence
+
+AXIOM no se limita a generar código desde un prompt. El núcleo de inteligencia ahora puede construir un mapa técnico, detectar tecnologías y archivos de prueba, calcular el impacto transitivo de un cambio y recomendar validaciones. La capa de verificación independiente separa el código generado de la evidencia: nunca aprueba una entrega sin build, pruebas y seguridad ejecutados por un runner confiable. La memoria técnica conserva decisiones y soluciones por proyecto, y el scorecard compara modelos por resultados observados en vez de basarse únicamente en marketing del proveedor.

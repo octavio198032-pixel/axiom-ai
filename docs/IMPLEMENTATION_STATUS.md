@@ -13,7 +13,12 @@
 - Orquestador de agentes y router LLM compatible con API tipo OpenAI.
 - Contrato de sandbox cerrado por defecto.
 - Tablas SQL preparadas para tareas/eventos/artefactos con RLS forzada.
-- Suite ampliada: 9 pruebas automatizadas pasando.
+- Inteligencia de proyecto: inventario técnico, grafo y análisis de impacto transitivo.
+- Verificación independiente con decisión explícita: `approved`, `requires_execution` o `rejected`.
+- Memoria técnica aislada por organización/proyecto y búsqueda por contenido/tags.
+- Scorecard de modelos por éxito, pruebas, regresiones, reparaciones, costo y latencia.
+- Endpoints autenticados para inteligencia, impacto, verificación, memoria y scorecard.
+- Suite ampliada con pruebas de aplicación, Engine e inteligencia pasando.
 
 ## No habilitado todavía (no declarar como terminado)
 - Persistencia de tareas y artefactos conectada al PostgreSQL real.
@@ -24,6 +29,7 @@
 - Generadores de proyectos móviles iOS/Android y aplicaciones Windows.
 - Agente local Windows y sincronización segura nube-escritorio.
 - Autorización completa por membresía de proyecto y revisión integral de políticas RLS existentes.
+- Persistencia PostgreSQL de la memoria técnica, scorecard y resultados de verificación.
 
 ## Criterio para activar ejecución
 No configurar `AXIOM_SANDBOX_RUNNER_URL` hasta desplegar un servicio de ejecución aislado y auditado. Debe imponer límites de CPU, memoria, disco, tiempo, procesos, red saliente, credenciales efímeras y destrucción de workspace. El API actual no ejecuta código generado.

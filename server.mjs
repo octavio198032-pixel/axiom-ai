@@ -18,6 +18,10 @@ import { AgentOrchestrator } from './src/modules/agent-orchestration/index.mjs';
 import { PostgresPlatformStore } from './services/persistence/postgres-platform-store.mjs';
 import { TaskGraph } from './src/modules/agent-orchestration/domain/task-graph.mjs';
 import { WorkflowStateMachine } from './src/modules/agent-orchestration/domain/workflow-state-machine.mjs';
+import { ProjectIntelligenceService } from './services/intelligence/project-intelligence.mjs';
+import { TechnicalMemoryService } from './services/intelligence/technical-memory.mjs';
+import { VerificationEngine } from './services/intelligence/verification-engine.mjs';
+import { ModelScorecardService } from './services/intelligence/model-scorecard.mjs';
 
 const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
 const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'dist');
@@ -91,6 +95,10 @@ export function createFullPlatformServer({
   aiAdministrator = null,
   capabilityDiscovery = null,
   agentOrchestrator = null,
+  projectIntelligence = new ProjectIntelligenceService(),
+  technicalMemory = new TechnicalMemoryService(),
+  verificationEngine = new VerificationEngine(),
+  modelScorecard = new ModelScorecardService(),
 } = {}) {
   authTeamService ??= new AuthTeamService({ pool, sessionSecret: SESSION_SECRET });
   const proposalsStore = new Map();
@@ -303,6 +311,36 @@ export function createFullPlatformServer({
       const orgId = claims.orgId;
       const userId = claims.userId;
       const orgRole = claims.orgRole;
+
+      if (method === 'POST' && path === '/api/intelligence/scan') {
+        const files = validateWorkspaceFiles(body.files ?? []);
+        return sendJson(res, 200, projectIntelligence.scan({ files, goal: body.goal }), req);
+      }
+      if (method === 'POST' && path === '/api/intelligence/impact') {
+        const files = validateWorkspaceFiles(body.files ?? []);
+        return sendJson(res, 200, projectIntelligence.impact({ files, changedPaths: body.changedPaths ?? [], goal: body.goal }), req);
+      }
+      if (method === 'POST' && path === '/api/verification/evaluate') {
+        if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para verificar cambios' }, req);
+        const files = validateWorkspaceFiles(body.files ?? []);
+        const result = verificationEngine.evaluate({ files, acceptance: body.acceptance ?? [], executionEvidence: body.executionEvidence ?? null, baseline: body.baseline ?? null });
+        addAuditEvent(orgId, { actorUserId: userId, action: 'verification.evaluated', resourceId: crypto.randomUUID(), metadata: { decision: result.decision, passed: result.passed } });
+        return sendJson(res, 200, result, req);
+      }
+      if (method === 'POST' && path === '/api/memory') {
+        if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para escribir memoria técnica' }, req);
+        return sendJson(res, 201, technicalMemory.add({ orgId, projectId: body.projectId, type: body.type, title: body.title, content: body.content, tags: body.tags, source: 'user' }), req);
+      }
+      if (method === 'GET' && path === '/api/memory') {
+        return sendJson(res, 200, { entries: technicalMemory.search({ orgId, projectId: url.searchParams.get('projectId') ?? 'default-project', query: url.searchParams.get('q') ?? '', type: url.searchParams.get('type') }) }, req);
+      }
+      if (method === 'POST' && path === '/api/ai/scorecard/events') {
+        if (!['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Se requiere rol owner o admin para registrar métricas de modelos' }, req);
+        return sendJson(res, 201, modelScorecard.record({ ...body, orgId }), req);
+      }
+      if (method === 'GET' && path === '/api/ai/scorecard') {
+        return sendJson(res, 200, { ranking: modelScorecard.rank({ orgId, taskType: url.searchParams.get('taskType') }), methodology: 'Resultados observados: éxito, pruebas, regresiones, reparaciones, costo y latencia' }, req);
+      }
 
       if (method === 'GET' && path === '/api/ai/admin/models') {
         if (!['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Se requiere rol owner o admin para consultar el administrador AI.' }, req);

@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test $(find test -type f -name '*.test.mjs' -print)",
+    "test": "node --test $(find test services -type f -name '*.test.mjs' -print)",
     "test:unit": "node --test $(find test/unit -type f -name '*.test.mjs' -print)",
     "test:integration": "node --test $(find test/integration -type f -name '*.test.mjs' -print)",
     "test:contract": "node --test $(find test/contract -type f -name '*.test.mjs' -print)",

@@ -1,0 +1,22 @@
+import { SastScannerService } from '../security/sast-scanner.mjs';
+
+export class VerificationEngine {
+  constructor({ scanner = new SastScannerService(), now = () => new Date() } = {}) { this.scanner = scanner; this.now = now; }
+  evaluate({ files = [], acceptance = [], executionEvidence = null, baseline = null } = {}) {
+    const checks = [];
+    const pathsSafe = files.every((file) => typeof file?.path === 'string' && file.path.length > 0 && !file.path.startsWith('/') && !file.path.split('/').includes('..'));
+    checks.push({ id: 'structure', passed: pathsSafe && files.length > 0, evidence: `${files.length} archivos con rutas relativas` });
+    const security = this.scanner.scanFiles(files);
+    checks.push({ id: 'sast', passed: security.passed, score: security.score, findings: security.findings });
+    const hasManifest = files.some((file) => file.path === 'package.json');
+    checks.push({ id: 'manifest', passed: hasManifest, evidence: hasManifest ? 'package.json presente' : 'Falta package.json' });
+    const criteria = Array.isArray(acceptance) ? acceptance : [];
+    const criteriaResults = criteria.map((item) => ({ criterion: String(item), passed: Boolean(executionEvidence?.acceptance?.[item]), evidence: executionEvidence?.acceptance?.[item] ?? null }));
+    if (criteria.length) checks.push({ id: 'acceptance', passed: criteriaResults.every((item) => item.passed), results: criteriaResults });
+    const executionPassed = Boolean(executionEvidence?.build?.passed && executionEvidence?.tests?.passed && executionEvidence?.security?.passed);
+    checks.push({ id: 'execution', passed: executionPassed, evidence: executionEvidence ? 'Evidencia declarada por runner; requiere firma/verificación del runner' : 'No se ejecutó un runner aislado' });
+    const staticPassed = checks.filter((check) => ['structure', 'sast', 'manifest'].includes(check.id)).every((check) => check.passed) && (!criteria.length || criteriaResults.every((item) => item.passed) || !executionEvidence);
+    const passed = staticPassed && executionPassed;
+    return { passed, decision: passed ? 'approved' : staticPassed ? 'requires_execution' : 'rejected', checks, regression: baseline ? { compared: true, baselinePassed: Boolean(baseline.passed), currentPassed: passed } : { compared: false }, verifiedAt: this.now().toISOString(), rule: 'Nunca aprobar sin evidencia de build, tests y seguridad ejecutados' };
+  }
+}

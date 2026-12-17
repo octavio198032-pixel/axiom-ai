@@ -327,67 +327,81 @@ DROP POLICY IF EXISTS p_workflows_org_isolation ON workflows;
 CREATE POLICY p_workflows_org_isolation ON workflows
   USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
 
-
--- 12. Constructor de aplicaciones (aditivo; no reemplaza workflows ni operaciones AI)
-CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_org_id_id ON projects(org_id, id);
-
+-- 12. AXIOM Engine fase 1: tareas, eventos y artefactos (aditivo/idempotente)
 CREATE TABLE IF NOT EXISTS engine_tasks (
   id UUID PRIMARY KEY,
   org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  project_id UUID NOT NULL,
+  project_id UUID REFERENCES projects(id) ON DELETE CASCADE,
   created_by UUID NOT NULL REFERENCES users(id),
-  target TEXT NOT NULL CHECK (target IN ('web', 'api', 'mobile', 'desktop')),
-  domain TEXT NOT NULL,
-  prompt TEXT NOT NULL CHECK (char_length(prompt) BETWEEN 8 AND 12000),
-  state TEXT NOT NULL CHECK (state IN ('planned', 'generating', 'generated', 'validating', 'needs_changes', 'ready', 'awaiting_approval', 'approved', 'deploying', 'deployed', 'failed', 'cancelled')),
-  skills JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(skills) = 'array'),
-  approvals_required JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(approvals_required) = 'array'),
+  target TEXT NOT NULL CHECK (target IN ('web','mobile','desktop','api','commerce','booking','saas')),
+  prompt TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('planned','generating','generated','validating','needs_changes','ready','awaiting_approval','approved','deploying','deployed','failed','cancelled')),
+  skills JSONB NOT NULL DEFAULT '[]'::jsonb,
+  approvals_required JSONB NOT NULL DEFAULT '[]'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (org_id, id),
-  FOREIGN KEY (org_id, project_id) REFERENCES projects(org_id, id) ON DELETE CASCADE
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
 CREATE TABLE IF NOT EXISTS engine_task_events (
-  id UUID PRIMARY KEY,
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  task_id UUID NOT NULL,
+  task_id UUID NOT NULL REFERENCES engine_tasks(id) ON DELETE CASCADE,
   event_type TEXT NOT NULL,
-  metadata JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(metadata) = 'object'),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  FOREIGN KEY (org_id, task_id) REFERENCES engine_tasks(org_id, id) ON DELETE CASCADE
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
 CREATE TABLE IF NOT EXISTS generated_artifacts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  task_id UUID NOT NULL,
-  file_path TEXT NOT NULL CHECK (file_path ~ '^[A-Za-z0-9._/-]+$' AND file_path !~ '(^/|/$|//|(^|/)\.\.?(/|$))' AND position(chr(92) in file_path) = 0),
-  content TEXT NOT NULL,
-  sha256 TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  task_id UUID NOT NULL REFERENCES engine_tasks(id) ON DELETE CASCADE,
+  file_path TEXT NOT NULL,
+  content_ref TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (task_id, file_path),
-  FOREIGN KEY (org_id, task_id) REFERENCES engine_tasks(org_id, id) ON DELETE CASCADE
+  UNIQUE(task_id, file_path)
 );
-
 CREATE INDEX IF NOT EXISTS idx_engine_tasks_org_state ON engine_tasks(org_id, state, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_engine_events_task ON engine_task_events(org_id, task_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_generated_artifacts_task ON generated_artifacts(org_id, task_id, file_path);
-
 ALTER TABLE engine_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE engine_tasks FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS p_engine_tasks_org_isolation ON engine_tasks;
-CREATE POLICY p_engine_tasks_org_isolation ON engine_tasks
-  USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
-
 ALTER TABLE engine_task_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE engine_task_events FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS p_engine_task_events_org_isolation ON engine_task_events;
-CREATE POLICY p_engine_task_events_org_isolation ON engine_task_events
-  USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
-
 ALTER TABLE generated_artifacts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE generated_artifacts FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS p_generated_artifacts_org_isolation ON generated_artifacts;
-CREATE POLICY p_generated_artifacts_org_isolation ON generated_artifacts
-  USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
+DROP POLICY IF EXISTS p_engine_tasks_isolation ON engine_tasks;
+CREATE POLICY p_engine_tasks_isolation ON engine_tasks USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
+DROP POLICY IF EXISTS p_engine_events_isolation ON engine_task_events;
+CREATE POLICY p_engine_events_isolation ON engine_task_events USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
+DROP POLICY IF EXISTS p_generated_artifacts_isolation ON generated_artifacts;
+CREATE POLICY p_generated_artifacts_isolation ON generated_artifacts USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
+
+-- Evolución compatible del esquema del motor: conserva content_ref legado y
+-- añade contenido durable y snapshots necesarios para recuperar tareas.
+ALTER TABLE engine_tasks ADD COLUMN IF NOT EXISTS domain TEXT;
+ALTER TABLE engine_tasks ADD COLUMN IF NOT EXISTS capability_plan JSONB;
+ALTER TABLE engine_tasks ADD COLUMN IF NOT EXISTS verification JSONB;
+ALTER TABLE engine_tasks ADD COLUMN IF NOT EXISTS execution JSONB;
+ALTER TABLE engine_tasks NO FORCE ROW LEVEL SECURITY;
+UPDATE engine_tasks SET domain = target WHERE domain IS NULL;
+ALTER TABLE engine_tasks ALTER COLUMN domain SET NOT NULL;
+ALTER TABLE engine_tasks DROP CONSTRAINT IF EXISTS engine_tasks_state_check;
+ALTER TABLE engine_tasks ADD CONSTRAINT engine_tasks_state_check
+  CHECK (state IN ('planned','generating','generated','validating','preflight_passed','running','execution_passed','execution_failed','needs_changes','ready','awaiting_approval','approved','deploying','deployed','failed','cancelled'));
+ALTER TABLE generated_artifacts ADD COLUMN IF NOT EXISTS content TEXT NOT NULL DEFAULT '';
+ALTER TABLE generated_artifacts ALTER COLUMN content_ref DROP NOT NULL;
+ALTER TABLE engine_tasks FORCE ROW LEVEL SECURITY;
+
+CREATE INDEX IF NOT EXISTS idx_engine_tasks_org_owner ON engine_tasks(org_id, created_by, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_org_id_id ON projects(org_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_engine_tasks_org_id_id ON engine_tasks(org_id, id);
+ALTER TABLE engine_tasks DROP CONSTRAINT IF EXISTS engine_tasks_org_project_fk;
+ALTER TABLE engine_tasks ADD CONSTRAINT engine_tasks_org_project_fk
+  FOREIGN KEY (org_id, project_id) REFERENCES projects(org_id, id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE engine_task_events DROP CONSTRAINT IF EXISTS engine_events_org_task_fk;
+ALTER TABLE engine_task_events ADD CONSTRAINT engine_events_org_task_fk
+  FOREIGN KEY (org_id, task_id) REFERENCES engine_tasks(org_id, id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE generated_artifacts DROP CONSTRAINT IF EXISTS generated_artifacts_org_task_fk;
+ALTER TABLE generated_artifacts ADD CONSTRAINT generated_artifacts_org_task_fk
+  FOREIGN KEY (org_id, task_id) REFERENCES engine_tasks(org_id, id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE generated_artifacts DROP CONSTRAINT IF EXISTS generated_artifacts_safe_path_check;
+ALTER TABLE generated_artifacts ADD CONSTRAINT generated_artifacts_safe_path_check
+  CHECK (file_path ~ '^[A-Za-z0-9._/-]+$' AND file_path !~ '(^/|/$|//|(^|/)\.\.?(/|$))' AND position(chr(92) in file_path) = 0) NOT VALID;

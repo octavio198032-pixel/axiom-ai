@@ -150,9 +150,11 @@ export class PostgresPlatformStore {
         `INSERT INTO projects (id, org_id, name, active_branch, repo_url, created_by)
          VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, repo_url = EXCLUDED.repo_url
+         WHERE projects.org_id = EXCLUDED.org_id
          RETURNING *`,
         [projectId, orgId, project.name ?? (project.id === 'default-project' ? 'AXIOM Core Workspace' : project.id ?? 'AXIOM Workspace'), project.activeBranch ?? 'main', project.repoUrl ?? null, createdBy ?? project.owner ?? null],
       );
+      if (!result.rows[0]) throw new Error('El proyecto indicado no pertenece al tenant autenticado.');
       return result.rows[0];
     });
     return mapProject(row);
@@ -179,7 +181,7 @@ export class PostgresPlatformStore {
            started_at, completed_at
          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
                    $12::jsonb, $13::jsonb, $14::jsonb, $15::jsonb, $16::jsonb,
-                   $17::jsonb, $18::jsonb, $19::jsonb, $20, $21)
+                   $17::jsonb, $18::jsonb, $19::jsonb, $20, $21, $22)
          ON CONFLICT (id) DO UPDATE SET
            project_id = EXCLUDED.project_id, created_by = EXCLUDED.created_by,
            goal = EXCLUDED.goal, mode = EXCLUDED.mode, status = EXCLUDED.status,
@@ -398,15 +400,17 @@ export class PostgresPlatformStore {
   async saveEngineTask(task) {
     await this.withOrganization(task.orgId, async (client) => {
       const result = await client.query(
-        `INSERT INTO engine_tasks (id, org_id, project_id, created_by, target, domain, prompt, state, skills, approvals_required, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12)
+        `INSERT INTO engine_tasks (id, org_id, project_id, created_by, target, domain, prompt, state, skills, approvals_required, capability_plan, verification, execution, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11::jsonb, $12::jsonb, $13::jsonb, $14, $15)
          ON CONFLICT (id) DO UPDATE SET
            state = EXCLUDED.state, domain = EXCLUDED.domain, skills = EXCLUDED.skills,
-           approvals_required = EXCLUDED.approvals_required, updated_at = EXCLUDED.updated_at
+           approvals_required = EXCLUDED.approvals_required, capability_plan = EXCLUDED.capability_plan,
+           verification = EXCLUDED.verification, execution = EXCLUDED.execution, updated_at = EXCLUDED.updated_at
          WHERE engine_tasks.org_id = EXCLUDED.org_id
          RETURNING id`,
-        [task.id, task.orgId, task.projectId, task.userId, task.target, task.domain, task.prompt, task.state,
-          JSON.stringify(task.skills), JSON.stringify(task.approvalsRequired), task.createdAt, task.updatedAt],
+        [task.id, task.orgId, task.projectId, task.userId, task.target, task.domain ?? task.target, task.prompt, task.state,
+          JSON.stringify(task.skills), JSON.stringify(task.approvalsRequired), JSON.stringify(task.capabilityPlan ?? null),
+          JSON.stringify(task.verification ?? null), JSON.stringify(task.execution ?? null), task.createdAt, task.updatedAt],
       );
       if (!result.rows.length) throw new Error('No se pudo guardar la tarea en el tenant solicitado.');
 
@@ -441,6 +445,7 @@ export class PostgresPlatformStore {
       return {
         id: row.id, orgId: row.org_id, userId: row.created_by, projectId: row.project_id,
         target: row.target, domain: row.domain, prompt: row.prompt, state: row.state,
+        capabilityPlan: row.capability_plan, verification: row.verification, execution: row.execution,
         skills: row.skills, approvalsRequired: row.approvals_required,
         createdAt: row.created_at.toISOString(), updatedAt: row.updated_at.toISOString(),
         events: events.rows.map((event) => ({ id: event.id, type: event.event_type, metadata: event.metadata, at: event.created_at.toISOString() })),

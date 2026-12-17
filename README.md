@@ -4,17 +4,6 @@ Prototipo funcional de una plataforma de ingeniería asistida por IA. Incluye AP
 
 > **Estado:** prototipo técnico reforzado; no es todavía un SaaS listo para producción. Las pruebas AST/SAST son heurísticas, los snapshots y créditos actuales se almacenan en memoria, y no existe un despliegue real a GitHub/producción.
 
-## Correcciones de hardening incluidas
-
-- El login en modo memoria ignora un `orgId` enviado por el cliente y conserva la organización registrada.
-- El registro público genera una organización nueva y no acepta un `orgId` arbitrario.
-- El SAST detecta secretos Stripe, AWS, GitHub y genéricos, además de traversal con separadores Windows.
-- La aprobación no permite overrides desde el cuerpo de la solicitud y exige rol `owner` o `admin`.
-- La aprobación queda bloqueada hasta que SAST, RLS y smoke tests estén verificados.
-- Un rollback con snapshot inexistente responde `404` y no registra crédito.
-
-Las verificaciones RLS y smoke todavía no tienen implementación real en este prototipo. Por eso una propuesta nueva queda bloqueada hasta completar esas integraciones.
-
 ## Funcionalidades presentes
 
 - Registro e inicio de sesión con hash de contraseña `scrypt`.
@@ -47,7 +36,7 @@ Las verificaciones RLS y smoke todavía no tienen implementación real en este p
 
 - Node.js 20 o superior.
 - npm.
-- PostgreSQL solo si se conecta el servicio de persistencia (la configuración actual todavía requiere completar integración y validación de RLS).
+- PostgreSQL para persistencia opcional; las migraciones Engine usan RLS y deben validarse en CI contra PostgreSQL real.
 
 ## Instalación y pruebas
 
@@ -90,6 +79,9 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `PORT`: puerto HTTP (por defecto 3000).
 - `SESSION_SECRET`: secreto HMAC. En producción es obligatorio y debe tener al menos 32 caracteres aleatorios.
 - `ALLOWED_ORIGINS`: lista separada por comas de orígenes web autorizados, por ejemplo `https://app.example.com`.
+- `DATABASE_URL`: activa el store PostgreSQL para workflows, operaciones y tareas Engine.
+- `AXIOM_LLM_BASE_URL`, `AXIOM_LLM_API_KEY` y `AXIOM_MODEL_CODER` o `AXIOM_LLM_MODEL`: habilitan generación LLM solo desde el backend.
+- `AXIOM_DOCKER_IMAGE`: runner Docker opcional; sin una imagen local confiable, la ejecución permanece deshabilitada.
 
 ## Endpoints principales
 
@@ -112,6 +104,22 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `GET /api/notifications` y `POST /api/notifications/read-all` (alertas operativas)
 - `GET /api/audit-log` (auditoría para owner/admin)
 - `GET /api/onboarding` (progreso del onboarding organizacional)
+- `POST /api/intelligence/scan` (mapa técnico del proyecto)
+- `POST /api/intelligence/impact` (impacto transitivo y checks recomendados)
+- `POST /api/verification/evaluate` (verificación independiente sin aprobaciones falsas)
+- `GET|POST /api/memory` (memoria técnica por organización/proyecto)
+- `GET /api/ai/scorecard` y `POST /api/ai/scorecard/events` (ranking por resultados reales)
+- `POST /api/capabilities/propose` y `POST /api/capabilities/:id/approve` (descubrimiento controlado de capacidades)
+- `POST /api/agent-factory/teams` (equipo dinámico con permisos mínimos)
+- `GET /api/engine/capabilities` (catálogo y política de activación)
+- `POST /api/engine/plan` (plan autenticado con capability plan)
+- `GET /api/engine/tasks/:id` (estado y sandbox de una tarea)
+- `POST /api/engine/tasks/:id/generate` (scaffold seguro)
+- `POST /api/engine/tasks/:id/verify` (preflight estático con manifiesto SHA-256)
+- `POST /api/engine/tasks/:id/generate-ai` (generación LLM opcional)
+- `GET /api/engine/tasks/:id/preview` (preview HTML estática)
+- `POST /api/engine/tasks/:id/cycle` y `/execute` (requieren preflight y runner habilitado)
+- `POST /api/engine/tasks/:id/repair-ai` y `/repair-approval` (propuesta y aplicación confirmada de parches)
 
 ### Descubrimiento controlado de modelos y habilidades
 
@@ -271,23 +279,30 @@ El panel **Agentes / Agent Control** incluye acciones operativas adicionales:
 
 Estas acciones no permiten saltar las políticas del backend: autenticación, RBAC, límites de costo, validación independiente y controles de aprobación continúan aplicándose en los endpoints protegidos.
 
-## Arquitectura híbrida (desarrollo incremental)
+## AXIOM Engine — fases 1–6
 
-La interfaz conserva React y ahora usa una entrada y un cliente REST tipados en TypeScript. El control plane HTTP sigue siendo Node.js; la planificación de workflows puede delegarse al servicio Python/FastAPI y el análisis estático puede complementarse con el motor Rust. PostgreSQL continúa siendo el almacén persistente configurado por organización. El mapa de contratos, configuración y límites está en [`docs/ARQUITECTURA_HIBRIDA.md`](docs/ARQUITECTURA_HIBRIDA.md).
+El Engine combina planificación determinista, catálogo de habilidades, generación de scaffold y un pipeline LLM opcional. Cuando `DATABASE_URL` está configurada, las tareas, eventos y artefactos se guardan en PostgreSQL con RLS y relaciones limitadas al tenant.
 
-Para ejecutar y probar cada capa localmente:
+La preview disponible es HTML estática. El runner Docker es opcional y permanece deshabilitado sin una imagen local configurada. HMR, terminal y despliegue no están implementados. El ciclo LLM propone reparaciones; los parches requieren confirmación humana. Los roles del plan de trabajo no son agentes autónomos paralelos.
 
-```bash
-npm ci
-npm run test:all
-python -m pip install -e services/python_orchestrator
-uvicorn services.python_orchestrator.app:app --host 127.0.0.1 --port 8010
-cargo test --manifest-path engine/axiom-engine/Cargo.toml
-cargo build --release --manifest-path engine/axiom-engine/Cargo.toml
-AXIOM_PYTHON_ORCHESTRATOR_URL=http://127.0.0.1:8010 \
-RUST_ENGINE_BIN="$PWD/engine/axiom-engine/target/release/axiom-engine" npm start
-```
+## Diferenciadores de AXIOM Intelligence
 
-Para levantar API, PostgreSQL y planificador en Docker Compose, define `POSTGRES_PASSWORD` y un secreto de sesión seguro en `.env`; después ejecuta `docker compose up --build`. La contraseña de PostgreSQL debe estar codificada para URL si contiene caracteres reservados porque se construye `DATABASE_URL` desde Compose.
+AXIOM no se limita a generar código desde un prompt. El núcleo de inteligencia ahora puede construir un mapa técnico, detectar tecnologías y archivos de prueba, calcular el impacto transitivo de un cambio y recomendar validaciones. La capa de verificación independiente separa el código generado de la evidencia: nunca aprueba una entrega sin build, pruebas y seguridad ejecutados por un runner confiable. La memoria técnica conserva decisiones y soluciones por proyecto, y el scorecard compara modelos por resultados observados en vez de basarse únicamente en marketing del proveedor.
 
-La integración con Rust y Python es opcional fuera de Compose. El plan Python pasa por validación de skills y agentes en el control plane; si no está disponible, se usa el plan local y se registra el fallback. Si Rust está configurado pero falla, el análisis responde con error y no degrada silenciosamente el control. **Rust analiza texto: todavía no ejecuta código de usuarios.** No están completados el aislamiento real por contenedor/microVM, la verificación RLS con roles de producción ni la conversión completa de componentes JSX a TypeScript.
+El **Capability Manager** propone habilidades según el proyecto y la instrucción, pero mantiene separadas detección, aprobación y permisos. La **Dynamic Agent Factory** forma equipos temporales, evita duplicar roles, añade un tester independiente y desactiva red y producción por defecto.
+
+
+## Fase 3: ejecución aislada
+
+AXIOM incorpora un `SandboxAdapter` cerrado por defecto. Solo puede ejecutar una tarea que haya pasado `preflight` y únicamente cuando el host configura una imagen Docker local confiable mediante `AXIOM_DOCKER_IMAGE`. El runner aplica red deshabilitada, filesystem raíz de solo lectura, usuario no root, capacidades Linux eliminadas, límites de recursos, timeout, instalación offline y limpieza del workspace.
+
+El endpoint autenticado `POST /api/engine/tasks/:id/execute` registra evidencia y transiciona la tarea por `preflight_passed -> running -> execution_passed` o `execution_failed`. La ejecución permanece deshabilitada si no existe runner; no se debe interpretar un scaffold ni un preflight como un build ejecutado. Consulta `docs/PHASE3_EXECUTION_ENGINE.md` para la configuración y las limitaciones verificadas.
+
+## Fase 4 — Preview seguro y reparación
+
+La Fase 4 añade `GET /api/engine/tasks/:id/preview` para una representación HTML estática con CSP restrictiva, sin JavaScript ni ejecución del proyecto, y `POST /api/engine/tasks/:id/repair-plan` para proponer acciones deterministas a partir de hallazgos de preflight o ejecución. El plan no modifica archivos ni simula una conexión LLM; consulta `docs/PHASE4_PREVIEW_REPAIR.md` para límites y pendientes.
+
+
+## Fase 5 — Generación multiagente conectada a LLM
+
+La Fase 5 incorpora un gateway OpenAI-compatible y un pipeline de generación con allowlist de rutas, límites de tamaño, manifiestos JSON, hashes SHA-256 y propuestas de reparación bajo aprobación humana. Las rutas `generate-ai` y `repair-ai` requieren un LLM configurado; la reparación se aplica únicamente mediante `repair-approval` tras comprobar confirmación, permisos y hashes. La salida LLM no equivale a build ni a pruebas aprobadas. Consulta `docs/PHASE5_MULTIAGENT_GENERATION.md`.

@@ -1,0 +1,28 @@
+[FALLA] T1 Registro anónimo puede elegir orgId de otra organización :: status=201 org=32b3c13e-4041-4b7a-a3c8-0353f17d11eb
+[FALLA] T1b Atacante "developer" ve datos de la org víctima tras unirse :: status=200 proyectos=1
+[OK] T2 Token inválido rechazado :: status=401
+[FALLA] T3 Existe logout/revocación de sesión :: logout=404; token sigue válido tras intento=200
+[PARCIAL] T4 SAST detecta eval/secreto y bloquea la propuesta :: score=100 passed=true findings=0
+[FALLA] T5 Compuerta SAST no tiene bypass por overrideSecurity :: sin override=200 con overrideSecurity=true=200
+[FALLA] T6 Org B puede operar sobre snapshots del proyecto de Org A :: status=200 restaurado=e650cd36-0935-4b5d-8c31-9f3439c5aab7
+[RIESGO] T7 Listar miembros de proyecto ajeno (B sobre proj de A) :: status=200 n=0
+[OK] T8 Usuario de Org A agregado a Org B como reviewer y login sin orgId :: add=201 login→org=undefined (orgA=32b3c13e orgB=009e639e)
+[OK] T9 Operación AI sin proveedor configurado responde controlado :: status=502 error=No se pudo completar la operación de IA. Intenta nuevamente.
+[OK] T10 Operaciones AI persistidas en PostgreSQL (running→failed) :: filas=1 failed=1
+[OK] T11 Presupuesto máximo por operación (1 USD) aplicado :: status=402
+[INFO] T11b Presupuesto mensual/diario aplicado (org tiene 0 gastado, control global) :: status=502 (no hay comprobación de gasto acumulado mensual antes de llamar al LLM)
+[RIESGO] T12 Otro usuario de la org puede generar en tarea ajena (sin check de dueño) :: generate por atacante sobre tarea de owner=200
+[FALLA] T13 Tareas Engine persistidas en engine_tasks/engine_task_events/generated_artifacts :: engine_tasks=0 events=0 artifacts=0 (tablas existen, código usa Map en memoria)
+[OK] T14 Workflow persiste en PostgreSQL :: filas=1
+[SIMULADO] T15 Ejecución de agentes sin LLM es simulada ("deterministic-test-fallback") :: estado=ready_for_approval tareas=6 muestra="Resultado determinista de prueba para solution-architect: Diseñar arqu"
+[SIMULADO] T16 Loop de validación/reparación autónomo :: verdict=PASSED evidencia={"checks":[]} repairAttempts=0
+[OK] T17 Workflow aislado por organización (B no lo ve) :: status=404
+[RIESGO] T18 Limites de workflow validados/limitados por servidor :: status=201 maxParallelAgents=999
+[FALLA] T19 Auditoría persistida en immutable_audit_logs :: audit-log status=403 eventos en memoria=undefined filas en DB=0
+[FALLA] T20 Rate limiting en endpoints autenticados :: 429 recibidos=0/40 (solo /api/auth/* tiene limitador)
+[OK] T21 Existen tablas Outbox/entregas/leases/DLQ :: tablas=engine_task_events
+[OK] T22 Workflow sobrevive reinicio (hidratado desde PG) :: status=200 tasks=6
+[FALLA] T23 Tareas Engine sobreviven reinicio :: status=404
+[FALLA] T24 Snapshots/miembros/propuestas/auditoría sobreviven reinicio :: proposal tras reinicio=404; members=0
+
+RESUMEN: { FALLA: 10, OK: 9, PARCIAL: 1, RIESGO: 3, INFO: 1, SIMULADO: 2 }

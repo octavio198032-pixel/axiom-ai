@@ -26,7 +26,6 @@ Prototipo funcional de una plataforma de ingeniería asistida por IA. Incluye AP
 - `services/sandbox/snapshot-branch-service.mjs`: snapshots y rollback en memoria.
 - `services/governance/credit-ledger-service.mjs`: libro de créditos en memoria.
 - `services/i18n/bilingual-copy.mjs`: textos ES/EN.
-- `routes/auth-team.routes.mjs`: controladores auxiliares de autenticación/equipo.
 - `db/schema.sql`: esquema PostgreSQL y políticas RLS.
 - `src/components/`: componentes React disponibles.
 - `test/platform-e2e.test.mjs`: pruebas de integración y seguridad.
@@ -56,7 +55,7 @@ npm run test:contract
 npm run test:e2e
 ```
 
-GitHub Actions inicia PostgreSQL 16, aplica `npm run db:migrate`, ejecuta todas las categorías y finalmente construye el frontend.
+GitHub Actions ejecuta dos jobs: `quality` (sin base de datos y sin claves LLM, para pruebas deterministas, `npm audit` y build) y `postgres-rls`, que levanta PostgreSQL 16, crea los roles `axiom_owner`/`axiom_app`, migra con el owner y ejecuta toda la suite con el rol de aplicación no privilegiado (es el único que valida RLS de verdad). Estado actual: 98 tests (94 pasan y 4 se omiten sin base de datos; 98/98 con PostgreSQL y rol `axiom_app`).
 
 En otra terminal puedes iniciar el frontend:
 
@@ -207,11 +206,23 @@ El dashboard también incluye vistas de proyectos, alertas, onboarding y presupu
 
 ## Persistencia PostgreSQL
 
-La aplicación puede usar PostgreSQL cuando se define `DATABASE_URL`. El esquema inicial es idempotente y habilita RLS para los recursos organizacionales. Para aplicarlo:
+La aplicación usa PostgreSQL cuando se define `DATABASE_URL`. El esquema es idempotente y habilita RLS (`FORCE ROW LEVEL SECURITY`) para los recursos organizacionales. Hay dos roles:
+
+- `axiom_owner`: dueño del esquema; ejecuta las migraciones. No es superusuario.
+- `axiom_app`: rol de la aplicación; solo DML. **Nunca uses el superusuario `postgres` como `DATABASE_URL` de la app ni del CI: con superusuario RLS no se aplica.**
 
 ```bash
-DATABASE_URL=postgres://usuario:password@localhost:5432/axiom npm run db:migrate
+# 1) Roles (una vez por clúster, como superusuario)
+psql -d axiom -v owner_password="$OWNER_PW" -v app_password="$APP_PW" -f db/roles.sql
+# 2) Migración con el owner
+DATABASE_URL=postgres://axiom_owner:$OWNER_PW@localhost:5432/axiom npm run db:migrate
+# 3) Privilegios mínimos del rol de la app
+psql -d axiom -f db/grants.sql
+# 4) Ejecutar la aplicación/tests con el rol app
+DATABASE_URL=postgres://axiom_app:$APP_PW@localhost:5432/axiom npm start
 ```
+
+Para tests deterministas desactiva claves de proveedores (`env -u OPENAI_API_KEY -u OPENAI_API_BASE ... npm test`): con claves presentes, los tests hacen llamadas reales.
 
 La ausencia de `DATABASE_URL` mantiene el modo de prototipo en memoria; no se intenta abrir una conexión accidentalmente.
 
@@ -227,13 +238,18 @@ HEALTHCHECK_URL=http://127.0.0.1:3000 npm run healthcheck
 
 ## Límites y próximos pasos obligatorios
 
-1. Persistir usuarios, organizaciones, proyectos, propuestas, snapshots y créditos en PostgreSQL.
-2. Aplicar y probar RLS con usuarios reales de base de datos; el campo `rlsVerified` permanece `false` hasta completar esa verificación.
-3. Reemplazar el análisis AST basado en expresiones regulares por un parser real por lenguaje.
-4. Añadir ejecución de tests en contenedores aislados, con límites de CPU, memoria, tiempo y red.
-5. Implementar almacenamiento real de snapshots y rollback verificable.
-6. Integrar GitHub App/OAuth, creación real de ramas y Pull Requests.
-7. Implementar rate limiting, recuperación de contraseña, MFA, revocación de sesiones y auditoría verificable.
+El diagnóstico completo, con evidencias y prioridades P0/P1/P2, está en [`docs/AUDITORIA_TECNICA.md`](docs/AUDITORIA_TECNICA.md).
+
+1. Persistir en PostgreSQL las tareas del Engine, propuestas, snapshots y participantes (hoy en memoria).
+2. Outbox, leases, DLQ y worker del Event Engine (no existen en ninguna rama).
+3. Eliminar la ejecución simulada de agentes en producción y hacer que el validator sin checks devuelva `INCONCLUSIVE`.
+4. Runner de sandbox real con límites de CPU, memoria, tiempo y red.
+5. Presupuesto acumulado mensual/diario antes de llamar al LLM.
+6. Reemplazar el análisis AST basado en expresiones regulares por un parser real por lenguaje.
+7. Recuperación de contraseña, MFA, RLS en `users`/`organizations` y lock de workflows concurrentes.
+8. Sincronizar `spec/openapi.yaml` (describe 15 rutas; el servidor expone 29 prefijos `/api`) y `docs/INFORME_MEJORAS.md`.
+
+Ya resueltos en esta rama: rate limiting, revocación de sesión (logout), auditoría persistida append-only, aislamiento de snapshots por organización, registro sin `orgId` externo, bloqueo de membresías cross-org, SAST reparado.
 8. Aplicar pruebas de autorización por organización y proyecto a cada endpoint.
 9. Implementar un frontend compilable y servido mediante un pipeline de build (este ZIP contiene componentes React, no una aplicación frontend empaquetada).
 10. Configurar CI/CD, observabilidad, backups y revisión de seguridad antes de producción.

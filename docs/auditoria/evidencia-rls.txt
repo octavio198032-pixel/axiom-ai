@@ -1,0 +1,13 @@
+[OK] RLS-0 Rol de aplicación :: user=axiom_app super=false bypassrls=false tableowner=axiom_owner
+[OK] RLS-1 Lectura aislada por organización :: A=1 B=1
+[OK] RLS-2 Sin contexto tenant no se ve nada :: filas=0
+[OK] RLS-3 INSERT con org_id ajeno bloqueado :: 42501 new row violates row-level security policy for table "projects"
+[OK] RLS-4 UPDATE de fila ajena :: filas afectadas=0
+[OK] RLS-5 DELETE de fila ajena :: filas afectadas=0
+[OK] RLS-6 Contexto tenant limpio tras commit (pool) :: setting='' filas_visibles=0
+[RIESGO] RLS-7 Si un cliente usa scope de sesión, la conexión queda "pegada" a un tenant :: visible=22222222-2222-4222-8222-222222222222 (el código actual usa local=true)
+[OK] RLS-8 Con el rol usado aquí, contexto A no ve B :: visibles=1
+[FALLA] RLS-9 immutable_audit_logs realmente inmutable :: UPDATE=1 DELETE=1
+[INFORMATIVO] RLS-10 Tabla users con RLS :: rowsecurity=false (requerido para login; expone emails si hubiera consultas genéricas)
+[PARCIAL] RLS-11 Tablas con RLS/ FORCE :: ai_operations:RLS/F ai_proposals:RLS/F budgets:RLS/F credit_ledger:RLS/F engine_task_events:RLS/F engine_tasks:RLS/F generated_artifacts:RLS/F immutable_audit_logs:RLS/F notifications:RLS/F org_members:RLS/F organizations:- project_participants:RLS/F projects:RLS/F sandbox_snapshots:RLS/F users:- workflows:RLS/F
+[INFO] RLS-12 Políticas RLS definidas :: ai_operations:p_ai_operations_org_isolation | ai_proposals:p_proposals_isolation | budgets:p_budgets_org_isolation | credit_ledger:p_ledger_isolation | engine_task_events:p_engine_events_isolation | engine_tasks:p_engine_tasks_isolation | generated_artifacts:p_generated_artifacts_isolation | immutable_audit_logs:p_audit_org_isolation | notifications:p_notifications_org_isolation | org_members:p_org_members_isolation | project_participants:p_participants_isolation | projects:p_projects_isolation | sandbox_snapshots:p_snapshots_isolation | workflows:p_workflows_org_isolation

@@ -497,7 +497,7 @@ export function createFullPlatformServer({
       }
       if (agentWorkflowMatch && method === 'POST' && path === `/api/agent-workflows/${agentWorkflowMatch[1]}/run`) {
         const persisted = platformStore ? await platformStore.getWorkflow(orgId, agentWorkflowMatch[1]) : null;
-        const workflow = persisted ? hydrateWorkflow(persisted) : agentWorkflowsStore.get(`${orgId}:${agentWorkflowMatch[1]}`);
+        const workflow = agentWorkflowsStore.get(`${orgId}:${agentWorkflowMatch[1]}`) ?? (persisted ? hydrateWorkflow(persisted) : null);
         if (!workflow) return sendJson(res, 404, { error: 'Workflow multiagente no encontrado' }, req);
         if (workflow.mode === 'manual' && body.confirm !== true) return sendJson(res, 409, { error: 'El modo manual requiere confirmación explícita para ejecutar el workflow.' }, req);
         const result = await effectiveAgentOrchestrator.run(workflow);

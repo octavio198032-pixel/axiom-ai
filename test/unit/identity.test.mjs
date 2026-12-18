@@ -19,7 +19,9 @@ test('hashPassword verifica la contraseña correcta y rechaza otra', () => {
 
 test('los tokens válidos se verifican y los manipulados se rechazan', () => {
   const token = signSessionToken({ userId: 'user-1', orgId: 'org-1', orgRole: 'developer', exp: Date.now() + 60_000 }, secret);
-  assert.equal(verifySessionToken(token, secret).userId, 'user-1');
+  const claims = verifySessionToken(token, secret);
+  assert.equal(claims.userId, 'user-1');
+  assert.match(claims.jti, /^[0-9a-f-]{36}$/i);
   assert.equal(verifySessionToken(`${token}tampered`, secret), null);
   assert.equal(verifySessionToken(token, 'different-secret-with-at-least-32-chars'), null);
 });

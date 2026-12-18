@@ -23,7 +23,8 @@ export function verifyPassword(password, storedHash) {
 }
 
 export function signSessionToken(payload, secret = process.env.SESSION_SECRET ?? 'dev-session-secret') {
-  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sessionPayload = { ...payload, jti: payload?.jti ?? crypto.randomUUID() };
+  const encoded = Buffer.from(JSON.stringify(sessionPayload)).toString('base64url');
   const sig = crypto.createHmac('sha256', secret).update(encoded).digest('base64url');
   return `${encoded}.${sig}`;
 }

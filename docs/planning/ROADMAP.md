@@ -9,10 +9,11 @@
 
 ## Siguiente incremento técnico
 
-1. Persistir de forma durable y multiinstancia las tareas Engine, propuestas, aprobaciones y eventos.
-2. Completar runner Docker con imagen confiable, límites reproducibles, evidencia de build/test y cleanup.
-3. Revalidar y registrar rollback después de cada reparación aprobada.
-4. Separar contratos de planner, executor, validator y repairer con evidencia auditable.
+1. Completar los contratos de Project, Organization, Workspace y State Manager sin duplicar la lógica actual de `server.mjs`.
+2. Persistir de forma durable y multiinstancia las tareas Engine, propuestas, aprobaciones y eventos.
+3. Completar runner Docker con imagen confiable, límites reproducibles, evidencia de build/test y cleanup.
+4. Revalidar y registrar rollback después de cada reparación aprobada.
+5. Separar contratos de planner, executor, validator y repairer con evidencia auditable.
 
 ## Evolución de plataforma
 

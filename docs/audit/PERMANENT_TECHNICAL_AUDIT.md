@@ -73,3 +73,53 @@ Para cada cambio nuevo se actualizarán: archivos afectados, dependencias, prueb
 En la rama `development` se modificó `.github/workflows/cd-staging.yml` para validar los siete secretos requeridos antes del login en GHCR y antes de construir/publicar la imagen. La corrección evita publicar una imagen cuando el despliegue no puede continuar y muestra todos los secretos ausentes en un único error. Se eliminaron las comprobaciones duplicadas posteriores; la conexión SSH y el despliegue siguen requiriendo los mismos valores y no se simulan.
 
 La suite local quedó en 122 pruebas correctas, 0 fallos y 14 omitidas opcionales; `npm run check`, `npm run build` y `git diff --check` fueron correctos. La validación de workflow se hizo estructuralmente porque el entorno no dispone de `actionlint` ni de PyYAML. El despliegue real permanece bloqueado hasta configurar los secretos del entorno `staging` y disponer del host remoto.
+
+## Auditoría del primer incremento de Etapa 1 — Core Architecture
+
+**Fecha:** 2026-12-18
+**Base auditada:** `65da7c2` en `development`, con recovery remoto `recovery/stage1-core-architecture-pre-20261218`
+**Alcance:** contratos transversales de contexto, auditoría, logging y versionado conectados al API Gateway existente.
+
+### Archivos modificados
+
+- `src/app/core-contracts.mjs`: contratos inmutables `RequestContext` y `AuditEvent`, logger estructurado inyectable y versión `v1`.
+- `src/app/index.mjs`: exportación pública de los contratos de aplicación.
+- `server.mjs`: crea contexto por petición, devuelve `X-Request-Id` y `X-API-Version`, y reutiliza el request ID en el manejo de errores.
+- `package.json`: incluye el nuevo módulo en `npm run check`.
+- `test/unit/core-contracts.test.mjs`: pruebas unitarias de validación, aislamiento tenant, inmutabilidad y logger.
+- `test/contract/health.test.mjs`: regresión HTTP de headers de versión e identidad.
+- `docs/planning/IMPLEMENTATION_STATUS.md` y `docs/audit/ARCHITECTURE_STATUS.md`: evidencia y límites actualizados.
+
+### Dependencias, compatibilidad y seguridad
+
+- Se mantuvieron `AuthTeamService`, RBAC, aislamiento por organización, stores, repositorios y rutas existentes; no se reemplazó `server.mjs`.
+- El contexto no acepta un request ID arbitrario desde cabeceras del cliente: cada petición recibe un UUID generado por el servidor.
+- Los eventos de auditoría exigen organización y acción válida, y sus registros quedan congelados para evitar mutación accidental.
+- El logger usa un sink inyectable para pruebas y conserva logging JSON; no se añadieron secretos ni llamadas a proveedores externos.
+
+### Pruebas ejecutadas
+
+- Dirigidas: `node --test test/unit/core-contracts.test.mjs test/contract/health.test.mjs`: **4 correctas, 0 fallos**.
+- Regresión: `npm test`: **139 casos descubiertos, 125 correctos, 0 fallos y 14 omitidos** por PostgreSQL/Docker opcionales.
+- `npm run check`: correcto.
+- `npm run build`: correcto.
+- `git diff --check`: correcto.
+- Revisión de cambios y secretos: sin credenciales detectadas; los únicos archivos nuevos son el contrato y sus pruebas.
+
+### Funcionamiento real demostrado
+
+- El servidor HTTP real devuelve `X-API-Version: v1` y un `X-Request-Id` válido en `/health`.
+- El mismo request ID se conserva en errores HTTP estructurados y en su registro JSON.
+- La persistencia PostgreSQL y el runner Docker no fueron simulados; las pruebas que requieren esos servicios permanecen omitidas cuando no están configurados.
+
+### Problemas detectados y corregidos
+
+1. El gateway no tenía un contrato transversal explícito para correlacionar petición, tenant y error. Se corrigió con `core-contracts.mjs` y se conectó al gateway actual.
+2. La comprobación estándar no validaba el nuevo módulo. Se corrigió `npm run check` para incluirlo.
+
+### Problemas pendientes, riesgos y deuda técnica
+
+1. **Etapa 1 sigue parcial:** Project Manager, Organization Manager, Workspace Manager y State Manager todavía están distribuidos entre `server.mjs`, servicios y stores.
+2. El `AuditEvent` implementado es un contrato de dominio; la persistencia append-only multiinstancia sigue dependiendo de PostgreSQL y no se declara completa sin `DATABASE_URL`.
+3. La salida de error conserva el mensaje interno en el log del servidor; la respuesta pública sigue usando mensajes normalizados, pero falta integrar un Error Manager único para todos los módulos.
+4. Falta consultar y demostrar el CI remoto del nuevo commit después de publicar; el CD Staging continúa bloqueado por secretos/host ausentes.

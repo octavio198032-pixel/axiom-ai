@@ -12,7 +12,7 @@
 
 - 123 archivos `.mjs` de aplicación, servicios y pruebas auditables.
 - 45 archivos de prueba descubiertos por inventario.
-- Suite actual: 122 casos correctos, 0 fallos y 14 omitidos por dependencias opcionales cuando fue auditada.
+- Suite actual: 125 casos correctos, 0 fallos y 14 omitidos por dependencias opcionales en la validación de este incremento.
 - `npm run check`, `npm run build` y `git diff --check`: correctos en la última ejecución local.
 - Healthcheck HTTP local `/health`: correcto.
 - CI remoto de commits anteriores: correcto; el CI del commit de `development` debe verificarse cuando termine.
@@ -23,7 +23,7 @@
 | Etapa | Estado | Evidencia | Bloqueo o deuda |
 |---|---|---|---|
 | 0 Auditoría y estabilización | IMPLEMENTADO PARCIALMENTE | Este documento y `docs/audit/` | Completar entregables de seguridad y arquitectura de forma continua |
-| 1 Core Architecture | IMPLEMENTADO PARCIALMENTE | `server.mjs`, `src/app`, auth, governance, persistence | Contratos y estado aún combinan memoria y persistencia según ruta |
+| 1 Core Architecture | IMPLEMENTADO PARCIALMENTE | `src/app/core-contracts.mjs`, `server.mjs`, `src/app`, auth, governance, persistence; `X-Request-Id` y `X-API-Version: v1` probados | Managers de proyecto/organización/workspace y estado durable aún combinan memoria y persistencia según ruta |
 | 2 Project Intelligence | IMPLEMENTADO PARCIALMENTE | AST, SAST, project intelligence, memory | Cobertura de parsers y análisis profundo limitada |
 | 3 Autonomous Core | IMPLEMENTADO PARCIALMENTE | routing, capability manager, policy y task planning | Falta planner autónomo completo y recuperación persistente integral |
 | 4 Agent & Skill System | IMPLEMENTADO PARCIALMENTE | registries, orchestrator, dynamic factory | Instalación/versionado dinámico completo pendiente |

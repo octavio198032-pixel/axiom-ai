@@ -11,6 +11,7 @@ import { SnapshotBranchService } from './services/sandbox/snapshot-branch-servic
 import { CreditLedgerService } from './services/governance/credit-ledger-service.mjs';
 import { config } from './src/app/config.mjs';
 import { createDatabasePool } from './src/app/database.mjs';
+import { CORE_API_VERSION, createRequestContext, createStructuredLogger } from './src/app/core-contracts.mjs';
 import { validateWorkspaceFiles } from './src/shared/validation/input.mjs';
 import { RateLimiter } from './src/shared/security/rate-limiter.mjs';
 import { AIAdministrator, CapabilityDiscoveryManager, createAIOrchestrator } from './src/modules/ai-orchestration/index.mjs';
@@ -144,6 +145,7 @@ export function createFullPlatformServer({
   const auditLogStore = new Map();
   const agentWorkflowsStore = new Map();
   const revokedTokens = new Set();
+  const logger = createStructuredLogger();
   taskEngine ??= new TaskEngine({ capabilityManager });
   taskRepository ??= pool ? new PostgresTaskRepository(pool) : null;
   snapshotService ??= pool ? new PostgresSnapshotRepository(pool) : new SnapshotBranchService();
@@ -337,9 +339,11 @@ export function createFullPlatformServer({
       'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-lang',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
       'X-Content-Type-Options': 'nosniff',
+      'X-API-Version': CORE_API_VERSION,
       'Cache-Control': 'no-store',
       ...extraHeaders,
     };
+    if (req?.axiomContext?.requestId) headers['X-Request-Id'] = req.axiomContext.requestId;
     if (corsOrigin) headers['Access-Control-Allow-Origin'] = corsOrigin;
     res.writeHead(statusCode, headers);
     res.end(JSON.stringify(data));
@@ -374,9 +378,14 @@ export function createFullPlatformServer({
   }
 
   const server = http.createServer(async (req, res) => {
+    const requestUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+    req.axiomContext = createRequestContext({
+      method: req.method ?? 'GET',
+      path: requestUrl.pathname,
+    });
     if (req.method === 'OPTIONS') return sendJson(res, 204, {}, req);
 
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+    const url = requestUrl;
       const path = url.pathname;
       const method = req.method ?? 'GET';
       const lang = req.headers['x-lang'] === 'en' ? 'en' : 'es';
@@ -1267,10 +1276,8 @@ export function createFullPlatformServer({
 
       return sendJson(res, 404, { error: 'Ruta no encontrada' }, req);
     } catch (err) {
-      const requestId = crypto.randomUUID();
-      console.error(JSON.stringify({
-        level: 'error',
-        event: 'http_request_failed',
+      const requestId = req.axiomContext.requestId;
+      logger.error('http_request_failed', {
         requestId,
         statusCode: err.statusCode ?? 500,
         errorName: err.name,
@@ -1278,7 +1285,7 @@ export function createFullPlatformServer({
         retryable: Boolean(err.retryable),
         message: err.message,
         ...(process.env.LOG_LEVEL === 'debug' ? { stack: err.stack } : {}),
-      }));
+      });
       return sendJson(res, err.statusCode ?? 500, { error: publicHttpError(err, lang), requestId }, req);
     }
   });

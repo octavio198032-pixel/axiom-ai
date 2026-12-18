@@ -16,6 +16,7 @@
     "healthcheck": "node scripts/healthcheck.mjs",
     "db:migrate": "node scripts/migrate.mjs",
     "test:db": "node --test --test-concurrency=1 test/db/*.test.mjs",
+    "test:runner-docker": "node --test test/integration/sandbox-docker.test.mjs",
     "db:grants": "node scripts/apply-grants.mjs"
   },
   "dependencies": {

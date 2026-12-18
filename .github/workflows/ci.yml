@@ -35,6 +35,32 @@ jobs:
       - run: npm run test:e2e
       - run: npm run build
 
+  sandbox-docker:
+    # Verificación real del runner aislado en el host efímero de GitHub.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Descargar y fijar imagen Node por digest
+        shell: bash
+        run: |
+          docker pull node:20-alpine
+          image=$(docker image inspect node:20-alpine --format '{{index .RepoDigests 0}}')
+          test -n "$image"
+          echo "AXIOM_DOCKER_IMAGE=$image" >> "$GITHUB_ENV"
+          echo "Imagen fijada: $image"
+      - name: Ejecutar build y tests dentro del runner aislado
+        env:
+          CI: 'true'
+          DOCKER_BIN: docker
+        run: npm run test:runner-docker
+
   postgres-rls:
     # PostgreSQL 16 REAL con dos roles: axiom_owner (migra) y axiom_app (no privilegiado).
     # Con axiom_app las políticas RLS se aplican de verdad; con el superusuario postgres NO.

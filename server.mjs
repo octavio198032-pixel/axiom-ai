@@ -510,7 +510,8 @@ export function createFullPlatformServer({
       if (method === 'POST' && path === '/api/verification/evaluate') {
         if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para verificar cambios' }, req);
         const files = validateWorkspaceFiles(body.files ?? []);
-        const result = verificationEngine.evaluate({ files, acceptance: body.acceptance ?? [], executionEvidence: body.executionEvidence ?? null, baseline: body.baseline ?? null });
+        const result = verificationEngine.evaluate({ files, acceptance: body.acceptance ?? [], // La evidencia no se acepta desde HTTP: solo un runner interno verificado podrá inyectarla.
+          executionEvidence: null, baseline: body.baseline ?? null });
         addAuditEvent(orgId, { actorUserId: userId, action: 'verification.evaluated', resourceId: crypto.randomUUID(), metadata: { decision: result.decision, passed: result.passed } });
         return sendJson(res, 200, result, req);
       }

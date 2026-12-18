@@ -145,7 +145,7 @@ export class AuthTeamService {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      await client.query(`SELECT set_config('app.current_org_id', $1, true)`, [orgId]);
+      await client.query(`SELECT set_config('app.current_org_id', $1, true), set_config('app.bootstrap', 'true', true)`, [orgId]);
 
       if (createOrganization) {
         await client.query(
@@ -406,7 +406,7 @@ export class AuthTeamService {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      await client.query(`SELECT set_config('app.current_org_id', $1, true)`, [orgId]);
+      await client.query(`SELECT set_config('app.current_org_id', $1, true), set_config('app.bootstrap', 'true', true)`, [orgId]);
 
       const { rows: userRows } = await client.query(
         `INSERT INTO users (email, display_name, password_hash, preferred_lang)
@@ -474,7 +474,7 @@ export class AuthTeamService {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      await client.query(`SELECT set_config('app.current_org_id', $1, true)`, [orgId]);
+      await client.query(`SELECT set_config('app.current_org_id', $1, true), set_config('app.bootstrap', 'true', true)`, [orgId]);
       const { rows } = await client.query(
         `SELECT pp.id, pp.org_id, pp.project_id, pp.user_id, pp.participant_role AS role,
                 u.email, u.display_name

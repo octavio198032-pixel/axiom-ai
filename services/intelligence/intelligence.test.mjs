@@ -30,7 +30,8 @@ test('memoria técnica queda aislada por organización y permite búsqueda', () 
 
 test('verificador no aprueba sin evidencia de ejecución', () => {
   const result = new VerificationEngine().evaluate({ files, acceptance: ['login'] });
-  assert.equal(result.decision, 'requires_execution');
+  assert.equal(result.decision, 'INCONCLUSIVE');
+  assert.equal(result.passed, false);
   assert.equal(result.passed, false);
 });
 

@@ -24,3 +24,9 @@
 - Si Docker/runner no está configurado, el ciclo se detiene en `awaiting_runner`. El preflight estático no se presenta como build ni como test real.
 - El endpoint de reparación requiere proveedor LLM configurado; nunca afirma que un parche fue probado.
 - No hay despliegue automático. La aprobación de parches no equivale a aprobar producción.
+
+## Cierre de seguridad de esta iteración
+
+`POST /api/verification/evaluate` no consume `executionEvidence` ni `runnerEvidence` del cuerpo HTTP. En ausencia de evidencia interna verificada del runner (`source: axiom-sandbox-runner`, `verified: true` y `runId`), una evaluación estáticamente correcta devuelve `passed: false` y `decision: INCONCLUSIVE`; nunca `PASSED` ni `approved`. La evidencia futura deberá ser inyectada por el adaptador del runner, no por el cliente.
+
+El esquema PostgreSQL incorpora RLS para `users` y `organizations`, una reserva atómica de presupuesto con bloqueo de la fila `budgets`, un `event_outbox` durable y leases en `workflow_locks`. Estas primitivas quedan disponibles para el worker; la ejecución y el despliegue siguen deshabilitados hasta probar el runner aislado en un entorno real.

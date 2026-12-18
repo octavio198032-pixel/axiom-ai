@@ -13,7 +13,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY server.mjs ./
 COPY services ./services
-COPY routes ./routes
+# routes/ fue eliminado; las rutas actuales viven en server.mjs y services/.
 COPY src ./src
 COPY db ./db
 EXPOSE 3000

@@ -373,3 +373,98 @@ DROP POLICY IF EXISTS p_engine_events_isolation ON engine_task_events;
 CREATE POLICY p_engine_events_isolation ON engine_task_events USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
 DROP POLICY IF EXISTS p_generated_artifacts_isolation ON generated_artifacts;
 CREATE POLICY p_generated_artifacts_isolation ON generated_artifacts USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
+
+-- 13. Aislamiento explícito para identidades y organizaciones.
+-- El flujo de registro usa app.bootstrap=true únicamente dentro de su transacción.
+ALTER TABLE organizations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE organizations FORCE ROW LEVEL SECURITY;
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE users FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS p_organizations_isolation ON organizations;
+CREATE POLICY p_organizations_isolation ON organizations
+  USING (id = auth_current_org_id() OR current_setting('app.bootstrap', true) = 'true')
+  WITH CHECK (id = auth_current_org_id() OR current_setting('app.bootstrap', true) = 'true');
+DROP POLICY IF EXISTS p_users_isolation ON users;
+CREATE POLICY p_users_isolation ON users
+  USING (current_setting('app.bootstrap', true) = 'true' OR EXISTS (
+    SELECT 1 FROM org_members m WHERE m.org_id = auth_current_org_id() AND m.user_id = users.id
+  ))
+  WITH CHECK (current_setting('app.bootstrap', true) = 'true' OR EXISTS (
+    SELECT 1 FROM org_members m WHERE m.org_id = auth_current_org_id() AND m.user_id = users.id
+  ));
+
+-- Alinea la máquina SQL con los estados que ya usa TaskEngine.
+ALTER TABLE engine_tasks DROP CONSTRAINT IF EXISTS engine_tasks_state_check;
+ALTER TABLE engine_tasks ADD CONSTRAINT engine_tasks_state_check CHECK (state IN (
+  'planned','generating','generated','validating','preflight_passed','needs_changes',
+  'ready','awaiting_approval','approved','running','execution_passed','execution_failed',
+  'deploying','deployed','failed','cancelled'
+));
+
+-- 14. Reserva atómica de presupuesto y Outbox durable.
+CREATE TABLE IF NOT EXISTS budget_reservations (
+  id UUID PRIMARY KEY,
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  operation_id UUID NOT NULL,
+  amount_usd NUMERIC(14,6) NOT NULL CHECK (amount_usd > 0),
+  status TEXT NOT NULL DEFAULT 'reserved' CHECK (status IN ('reserved','consumed','released','expired')),
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (org_id, operation_id)
+);
+CREATE INDEX IF NOT EXISTS idx_budget_reservations_active ON budget_reservations(org_id, status, expires_at);
+ALTER TABLE budget_reservations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE budget_reservations FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS p_budget_reservations_isolation ON budget_reservations;
+CREATE POLICY p_budget_reservations_isolation ON budget_reservations
+  USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
+
+CREATE TABLE IF NOT EXISTS event_outbox (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  aggregate_type TEXT NOT NULL,
+  aggregate_id UUID NOT NULL,
+  event_type TEXT NOT NULL,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','published','failed')),
+  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  available_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  published_at TIMESTAMPTZ,
+  last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_event_outbox_pending ON event_outbox(status, available_at, created_at);
+ALTER TABLE event_outbox ENABLE ROW LEVEL SECURITY;
+ALTER TABLE event_outbox FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS p_event_outbox_isolation ON event_outbox;
+CREATE POLICY p_event_outbox_isolation ON event_outbox
+  USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
+
+CREATE TABLE IF NOT EXISTS workflow_locks (
+  workflow_id UUID PRIMARY KEY REFERENCES workflows(id) ON DELETE CASCADE,
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  owner_id TEXT NOT NULL,
+  lease_until TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE workflow_locks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workflow_locks FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS p_workflow_locks_isolation ON workflow_locks;
+CREATE POLICY p_workflow_locks_isolation ON workflow_locks
+  USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
+
+CREATE OR REPLACE FUNCTION reserve_budget(p_org_id UUID, p_reservation_id UUID, p_operation_id UUID, p_amount NUMERIC, p_ttl_seconds INTEGER DEFAULT 900)
+RETURNS BOOLEAN LANGUAGE plpgsql AS $$
+DECLARE b budgets%ROWTYPE; reserved NUMERIC;
+BEGIN
+  IF p_amount <= 0 THEN RETURN FALSE; END IF;
+  SELECT * INTO b FROM budgets WHERE org_id = p_org_id FOR UPDATE;
+  IF NOT FOUND THEN RETURN FALSE; END IF;
+  SELECT COALESCE(SUM(amount_usd),0) INTO reserved FROM budget_reservations
+    WHERE org_id = p_org_id AND status = 'reserved' AND expires_at > now();
+  IF reserved + p_amount > b.daily_budget_usd THEN RETURN FALSE; END IF;
+  INSERT INTO budget_reservations(id, org_id, operation_id, amount_usd, expires_at)
+    VALUES (p_reservation_id, p_org_id, p_operation_id, p_amount, now() + make_interval(secs => p_ttl_seconds))
+    ON CONFLICT (org_id, operation_id) DO NOTHING;
+  RETURN FOUND;
+END $$;

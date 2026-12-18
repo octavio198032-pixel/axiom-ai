@@ -41,3 +41,9 @@
 
 ## Criterio para activar ejecución
 No configurar `AXIOM_SANDBOX_RUNNER_URL` hasta desplegar un servicio de ejecución aislado y auditado. Debe imponer límites de CPU, memoria, disco, tiempo, procesos, red saliente, credenciales efímeras y destrucción de workspace. El API actual no ejecuta código generado.
+
+## Actualización de cierre técnico
+
+La iteración actual añade RLS explícita para `organizations` y `users`, estados SQL alineados con `TaskEngine`, reservas atómicas de presupuesto, `event_outbox` y leases de workflow. CI ejecuta ahora `npm run test:db` contra PostgreSQL 16 y valida que un rol no privilegiado solo vea los recursos de su organización.
+
+La decisión de verificación sigue cerrada: la ruta HTTP no acepta evidencia de ejecución enviada por el cliente. Sin evidencia interna del runner aislado, el resultado es `INCONCLUSIVE` con `passed: false`. No se habilitan ejecución ni producción.

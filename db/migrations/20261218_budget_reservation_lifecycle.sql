@@ -62,6 +62,9 @@ DECLARE
   existing budget_reservations%ROWTYPE;
   expiry TIMESTAMPTZ;
 BEGIN
+  IF p_org_id IS DISTINCT FROM auth_current_org_id() THEN
+    RAISE EXCEPTION 'organization context mismatch' USING ERRCODE = '42501';
+  END IF;
   IF p_amount IS NULL OR p_amount <= 0 THEN
     RETURN QUERY SELECT false, p_reservation_id, p_operation_id, p_amount, NULL::timestamptz, 'invalid_amount';
     RETURN;
@@ -139,6 +142,9 @@ DECLARE
   ledger UUID;
   released NUMERIC;
 BEGIN
+  IF p_org_id IS DISTINCT FROM auth_current_org_id() THEN
+    RAISE EXCEPTION 'organization context mismatch' USING ERRCODE = '42501';
+  END IF;
   IF p_actual_cost_usd IS NULL OR p_actual_cost_usd < 0 OR p_tokens_used < 0 THEN
     RAISE EXCEPTION 'invalid settlement values' USING ERRCODE = '22023';
   END IF;
@@ -190,6 +196,9 @@ SET search_path = public
 AS $$
 DECLARE r budget_reservations%ROWTYPE;
 BEGIN
+  IF p_org_id IS DISTINCT FROM auth_current_org_id() THEN
+    RAISE EXCEPTION 'organization context mismatch' USING ERRCODE = '42501';
+  END IF;
   SELECT * INTO r FROM budget_reservations WHERE id = p_reservation_id AND org_id = p_org_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'reservation not found' USING ERRCODE = 'P0002'; END IF;
   IF r.status <> 'reserved' THEN

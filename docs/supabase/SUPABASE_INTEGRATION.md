@@ -73,7 +73,7 @@ Las migraciones están en `supabase/migrations/` y se aplicaron en orden con el 
 
 ## 5. Pruebas de aislamiento (`supabase/tests/rls_isolation.sql`)
 
-El script se ejecuta como `postgres` en una única transacción que termina con `ROLLBACK`, por lo que no deja datos de prueba. Simula el backend con `SET LOCAL ROLE axiom_app` y fija `app.current_org_id` y `app.current_user_id`. Resultado en `axiom-ai-dev`: **28 de 28 aserciones PASS**.
+El script se ejecuta como `postgres` en una única transacción que termina con `ROLLBACK`, por lo que no deja datos de prueba. Simula el backend con `SET LOCAL ROLE axiom_app` y fija `app.current_org_id` y `app.current_user_id`. Resultado esperado tras la migración 005: **31 de 31 aserciones PASS**.
 
 | # | Prueba | Resultado |
 |---|---|---|
@@ -170,11 +170,11 @@ Ejecuta `test:unit`, `test:integration`, `test:contract` y `test:e2e` con el rol
 
 Con `gh` autenticado con un token fine-grained limitado a este repositorio y con permiso de escritura de secretos de Actions: `gh secret set SUPABASE_DEV_DATABASE_URL` y `gh secret set SUPABASE_DEV_CA_CERT < supabase-root-2021-ca.crt`. El token es temporal, no se guarda en archivos del proyecto y debe revocarse después de la operación.
 
-## 7. Hallazgos residuales (no corregidos por ser decisiones de diseño existentes)
+## 7. Hallazgos residuales
 
 | Hallazgo | Severidad | Notas |
 |---|---|---|
-| Las funciones `SECURITY DEFINER` reciben `p_org_id` como parámetro y se ejecutan como `postgres` (BYPASSRLS) sin comprobar que coincida con `app.current_org_id` | Media | Es el mismo comportamiento que en el despliegue autoalojado: el backend es el único llamador y pasa su propia organización. Si se quiere endurecer, añadir `AND p_org_id = auth_current_org_id()` dentro de las funciones. No se hizo para no cambiar funcionalidad. |
+| Las funciones `SECURITY DEFINER` reciben `p_org_id` como parámetro y se ejecutan con privilegios del propietario | Resuelto | La migración `005_budget_security_definer_org_context.sql` rechaza con `42501` cualquier discrepancia entre `p_org_id` y `auth_current_org_id()`. Validado en `axiom-ai-dev`: reserva válida y rechazo de `reserve`, `consume` y `release` cross-tenant. |
 | `expire_budget_reservations` y `reconcile_orphaned_ai_operations` operan sobre todas las organizaciones | Baja | Son tareas globales de mantenimiento invocadas por el backend o un job. |
 | RLS reevalúa `current_setting()` por fila en `organizations` y `users` (`auth_rls_initplan`) | Baja | Solo rendimiento a escala. Se resuelve envolviendo la llamada en `(select ...)`. |
 | 32 claves foráneas sin índice y 17 índices sin uso | Informativo | La BD está vacía, por lo que los índices "sin uso" son esperables. Revisar tras carga real. |
@@ -186,4 +186,4 @@ La creación y validación inicial de `axiom-ai-prod` ya está completada. Para 
 
 Vercel no forma parte todavía de la cadena de despliegue de AXIOM. El equipo `octavio198032-pixel's projects` está disponible en plan Hobby, pero no existe un proyecto Vercel vinculado al repositorio. Antes de crear uno hay que decidir si Vercel alojará el frontend, el backend o ambos, y validar la compatibilidad del modelo de ejecución Node.js con las conexiones, sesiones y trabajos de AXIOM. El detalle se mantiene en `docs/platforms/PLATFORM_INTEGRATION.md`.
 
-Antes de promover conviene cerrar los hallazgos residuales de la sección 7, al menos la validación de `p_org_id` en las funciones `SECURITY DEFINER`.
+Antes de promover conviene revisar los hallazgos residuales de rendimiento y completar la validación operativa del runtime; la validación de `p_org_id` en las funciones `SECURITY DEFINER` ya está corregida y probada en desarrollo.

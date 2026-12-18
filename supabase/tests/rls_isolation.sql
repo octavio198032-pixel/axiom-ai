@@ -112,53 +112,80 @@ BEGIN
     'a0000000-0000-0000-0000-0000000000a4', 0.25, 900, '{"test":true}'::jsonb);
   INSERT INTO rls_results (test, expected, actual) VALUES ('budget: reserva 0.25 USD', 'true|reserved', v);
 
-  -- 12: reserva idempotente por operation_id
+  -- 13: SECURITY DEFINER no permite cambiar de organización mediante p_org_id
+  ok := false;
+  BEGIN
+    PERFORM reserve_budget_lifecycle(
+      'b0000000-0000-0000-0000-0000000000b1', 'b0000000-0000-0000-0000-0000000000b5',
+      'b0000000-0000-0000-0000-0000000000b4', 0.05, 900, '{}'::jsonb);
+  EXCEPTION WHEN insufficient_privilege THEN ok := true;
+  END;
+  INSERT INTO rls_results (test, expected, actual) VALUES ('budget: reserva cross-tenant rechazada', 'true', ok::text);
+
+  ok := false;
+  BEGIN
+    PERFORM consume_budget_reservation(
+      'b0000000-0000-0000-0000-0000000000b1', 'a0000000-0000-0000-0000-0000000000a5',
+      'a0000000-0000-0000-0000-0000000000a4', 0.10, 120, 'openai', 'gpt-test');
+  EXCEPTION WHEN insufficient_privilege THEN ok := true;
+  END;
+  INSERT INTO rls_results (test, expected, actual) VALUES ('budget: consume cross-tenant rechazado', 'true', ok::text);
+
+  ok := false;
+  BEGIN
+    PERFORM release_budget_reservation(
+      'b0000000-0000-0000-0000-0000000000b1', 'a0000000-0000-0000-0000-0000000000a5', 'cancel');
+  EXCEPTION WHEN insufficient_privilege THEN ok := true;
+  END;
+  INSERT INTO rls_results (test, expected, actual) VALUES ('budget: release cross-tenant rechazado', 'true', ok::text);
+
+  -- 16: reserva idempotente por operation_id
   SELECT reason INTO v FROM reserve_budget_lifecycle(
     'a0000000-0000-0000-0000-0000000000a1', 'a0000000-0000-0000-0000-0000000000a5',
     'a0000000-0000-0000-0000-0000000000a4', 0.25, 900, '{}'::jsonb);
   INSERT INTO rls_results (test, expected, actual) VALUES ('budget: reserva duplicada', 'already_reserved', v);
 
-  -- 13: límite diario (0.25 reservado + 0.10 > 0.30)
+  -- 17: límite diario (0.25 reservado + 0.10 > 0.30)
   SELECT reason INTO v FROM reserve_budget_lifecycle(
     'a0000000-0000-0000-0000-0000000000a1', 'a0000000-0000-0000-0000-0000000000a7',
     'a0000000-0000-0000-0000-0000000000a6', 0.10, 900, '{}'::jsonb);
   INSERT INTO rls_results (test, expected, actual) VALUES ('budget: límite diario', 'daily_limit', v);
 
-  -- 14: límite por operación (2 USD > 1 USD)
+  -- 18: límite por operación (2 USD > 1 USD)
   SELECT reason INTO v FROM reserve_budget_lifecycle(
     'a0000000-0000-0000-0000-0000000000a1', 'a0000000-0000-0000-0000-0000000000a9',
     'a0000000-0000-0000-0000-0000000000a8', 2, 900, '{}'::jsonb);
   INSERT INTO rls_results (test, expected, actual) VALUES ('budget: límite por operación', 'operation_limit', v);
 
-  -- 15: liquidación con costo real menor → devuelve el excedente
+  -- 19: liquidación con costo real menor → devuelve el excedente
   SELECT status || '|' || released_amount_usd::text || '|' || reason INTO v FROM consume_budget_reservation(
     'a0000000-0000-0000-0000-0000000000a1', 'a0000000-0000-0000-0000-0000000000a5',
     'a0000000-0000-0000-0000-0000000000a4', 0.10, 120, 'openai', 'gpt-test');
   INSERT INTO rls_results (test, expected, actual) VALUES ('budget: consume devuelve 0.15', 'consumed|0.150000|consumed', v);
 
-  -- 16: exactamente un asiento de ledger por reserva
+  -- 20: exactamente un asiento de ledger por reserva
   SELECT count(*)::text INTO v FROM credit_ledger WHERE reservation_id = 'a0000000-0000-0000-0000-0000000000a5';
   INSERT INTO rls_results (test, expected, actual) VALUES ('ledger: 1 asiento por reserva', '1', v);
 
-  -- 17: liquidación repetida → already_settled (sin duplicar ledger)
+  -- 21: liquidación repetida → already_settled (sin duplicar ledger)
   SELECT reason INTO v FROM consume_budget_reservation(
     'a0000000-0000-0000-0000-0000000000a1', 'a0000000-0000-0000-0000-0000000000a5',
     'a0000000-0000-0000-0000-0000000000a4', 0.10, 120, 'openai', 'gpt-test');
   INSERT INTO rls_results (test, expected, actual) VALUES ('budget: liquidación repetida', 'already_settled', v);
 
-  -- 18: liberación idempotente
+  -- 22: liberación idempotente
   SELECT reason INTO v FROM release_budget_reservation(
     'a0000000-0000-0000-0000-0000000000a1', 'a0000000-0000-0000-0000-0000000000a5', 'cancel');
   INSERT INTO rls_results (test, expected, actual) VALUES ('budget: liberar reserva liquidada', 'already_terminal', v);
 
-  -- 19: expiración de TTL vencido
+  -- 23: expiración de TTL vencido
   INSERT INTO budget_reservations (id, org_id, operation_id, amount_usd, status, expires_at)
   VALUES ('a0000000-0000-0000-0000-0000000000aa', 'a0000000-0000-0000-0000-0000000000a1',
           'a0000000-0000-0000-0000-0000000000ab', 0.05, 'reserved', now() - interval '1 minute');
   SELECT expired_count >= 1 INTO ok FROM expire_budget_reservations(10);
   INSERT INTO rls_results (test, expected, actual) VALUES ('budget: expira TTL vencido', 'true', ok::text);
 
-  -- 20: outbox emitido para consumo/expiración
+  -- 24: outbox emitido para consumo/expiración
   SELECT (count(*) > 0)::text INTO v FROM event_outbox WHERE org_id = 'a0000000-0000-0000-0000-0000000000a1';
   INSERT INTO rls_results (test, expected, actual) VALUES ('event_outbox: eventos emitidos', 'true', v);
 END $t$;

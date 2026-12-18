@@ -24,11 +24,16 @@ export function createDatabasePool(env = process.env) {
 export async function migrateDatabase({ pool, schemaPath = path.join(projectRoot, 'db/schema.sql') } = {}) {
   if (!pool) throw new Error('DATABASE_URL es obligatorio para ejecutar las migraciones.');
   const schema = await fs.readFile(schemaPath, 'utf8');
+  const budgetLifecycleMigration = await fs.readFile(
+    path.join(projectRoot, 'db/migrations/20261218_budget_reservation_lifecycle.sql'),
+    'utf8',
+  );
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('axiom:schema:migration'))");
     await client.query(schema);
+    await client.query(budgetLifecycleMigration);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});

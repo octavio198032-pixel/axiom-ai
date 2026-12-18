@@ -27,6 +27,7 @@ export async function migrateDatabase({ pool, schemaPath = path.join(projectRoot
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('axiom:schema:migration'))");
     await client.query(schema);
     await client.query('COMMIT');
   } catch (error) {

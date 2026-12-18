@@ -12,7 +12,7 @@ try {
 } catch (error) {
   console.error(`Migración PostgreSQL falló: ${error.message}`);
   if (['42501', '42710'].includes(error.code) || /permission denied|must be owner/i.test(error.message)) {
-    console.error('La migración debe ejecutarse con el rol axiom_owner (dueño del esquema), no con axiom_app. Ver db/roles.sql y db/grants.sql.');
+    console.error('La migración debe ejecutarse con un rol migrador que sea propietario de los objetos o tenga privilegios equivalentes. El rol de runtime axiom_backend no es suficiente; en Supabase gestionado debe usarse el canal de migración autorizado del proyecto.');
   }
   process.exitCode = 1;
 } finally {

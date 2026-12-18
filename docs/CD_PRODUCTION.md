@@ -32,16 +32,20 @@ Configura estos secretos en el Environment `production`, no como secretos global
 - `PROD_REGISTRY_USER`: usuario con permiso de lectura de GHCR.
 - `PROD_REGISTRY_TOKEN`: token de lectura de GHCR.
 
-El archivo de aplicación debe existir previamente en el host y contener como mínimo:
+El archivo de aplicación debe existir previamente en el host y contener como mínimo. El runtime debe usar `axiom_backend`, nunca un rol migrador ni `postgres`:
 
 ```dotenv
 NODE_ENV=production
 SESSION_SECRET=<secreto-aleatorio-de-32-o-mas-caracteres>
-DATABASE_URL=postgresql://axiom_app:<password>@<db-host>:5432/<db>
+DATABASE_URL=postgresql://axiom_backend.<project-ref>:<password>@<session-pooler-host>:5432/postgres?sslmode=verify-full
 ALLOWED_ORIGINS=https://<dominio-productivo>
 ```
 
-El archivo de migración debe usar el rol migrador, separado del rol de la aplicación:
+### Migraciones con Supabase gestionado
+
+El workflow actual ejecuta `scripts/migrate.mjs` dentro de un contenedor y, por tanto, necesita un rol que sea propietario de los objetos o tenga privilegios equivalentes. `axiom_backend` no puede ejecutar esa operación y `axiom_owner` no existe en `axiom-ai-prod`. En consecuencia, **CD Production permanece bloqueado para Supabase gestionado** hasta definir y probar un canal de migración autorizado (por ejemplo, una conexión administrativa protegida o un job de migraciones separado). No se debe crear un secreto ficticio ni ejecutar la aplicación con un rol privilegiado.
+
+El archivo de migración documentado para el despliegue autoalojado queda únicamente como referencia histórica y no debe usarse contra `axiom-ai-prod`:
 
 ```dotenv
 NODE_ENV=production
@@ -50,7 +54,7 @@ DB_SSL=true
 DB_SSL_REJECT_UNAUTHORIZED=true
 ```
 
-Nunca uses `postgres` como `DATABASE_URL` de la aplicación. El workflow ejecuta la migración en un contenedor efímero con `axiom_owner` y luego ejecuta la aplicación con `axiom_app`.
+Nunca uses `postgres` como `DATABASE_URL` de la aplicación. El workflow no debe ejecutarse contra Supabase gestionado hasta resolver explícitamente la migración; una vez resuelta, la aplicación seguirá ejecutándose con `axiom_backend`.
 
 ## Configuración segura con GitHub CLI
 
@@ -91,7 +95,7 @@ También puede hacerse desde **Settings > Environments > production > Environmen
 6. Configura SSH con `known_hosts` fijado.
 7. Construye y publica una imagen inmutable etiquetada con ese SHA en GHCR.
 8. Hace login y pull en el host productivo.
-9. Ejecuta `scripts/migrate.mjs` antes de cambiar el contenedor.
+9. En un host autoalojado, ejecuta `scripts/migrate.mjs` antes de cambiar el contenedor. Para `axiom-ai-prod`, este paso permanece bloqueado hasta disponer de un migrador compatible y probado.
 10. Reemplaza `axiom-ai-production` con límites de seguridad, filesystem de solo lectura y `no-new-privileges`.
 11. Reintenta `GET /health` durante un máximo de 60 segundos.
 12. Si el healthcheck falla, muestra los últimos logs y marca el job como fallido.

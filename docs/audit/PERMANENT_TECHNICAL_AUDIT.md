@@ -67,3 +67,9 @@ Este registro aplica el protocolo de auditoría definido en `PROMPT 9`. Ningún 
 ## Regla operativa futura
 
 Para cada cambio nuevo se actualizarán: archivos afectados, dependencias, pruebas unitarias/integración/regresión, seguridad, persistencia, funcionamiento real, problemas corregidos, pendientes, riesgos y deuda técnica. Un bloqueo externo se documentará como `BLOQUEADO`, no como funcionalidad completada.
+
+## Auditoría de la corrección del CD Staging
+
+En la rama `development` se modificó `.github/workflows/cd-staging.yml` para validar los siete secretos requeridos antes del login en GHCR y antes de construir/publicar la imagen. La corrección evita publicar una imagen cuando el despliegue no puede continuar y muestra todos los secretos ausentes en un único error. Se eliminaron las comprobaciones duplicadas posteriores; la conexión SSH y el despliegue siguen requiriendo los mismos valores y no se simulan.
+
+La suite local quedó en 122 pruebas correctas, 0 fallos y 14 omitidas opcionales; `npm run check`, `npm run build` y `git diff --check` fueron correctos. La validación de workflow se hizo estructuralmente porque el entorno no dispone de `actionlint` ni de PyYAML. El despliegue real permanece bloqueado hasta configurar los secretos del entorno `staging` y disponer del host remoto.

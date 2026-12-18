@@ -16,10 +16,12 @@ export class VerificationEngine {
     const criteria = Array.isArray(acceptance) ? acceptance : [];
     const criteriaResults = criteria.map((item) => ({ criterion: String(item), passed: Boolean(executionEvidence?.acceptance?.[item]), evidence: executionEvidence?.acceptance?.[item] ?? null }));
     if (criteria.length) checks.push({ id: 'acceptance', passed: criteriaResults.every((item) => item.passed), results: criteriaResults });
-    const executionPassed = Boolean(executionEvidence?.build?.passed && executionEvidence?.tests?.passed && executionEvidence?.security?.passed);
-    checks.push({ id: 'execution', passed: executionPassed, evidence: executionEvidence ? 'Evidencia declarada por runner; requiere firma/verificación del runner' : 'No se ejecutó un runner aislado' });
+    const runnerEvidence = executionEvidence?.source === 'axiom-sandbox-runner' && executionEvidence?.verified === true && typeof executionEvidence?.runId === 'string' && executionEvidence.runId.length > 0 ? executionEvidence : null;
+    const executionPassed = Boolean(runnerEvidence?.build?.passed && runnerEvidence?.tests?.passed && runnerEvidence?.security?.passed);
+    checks.push({ id: 'execution', passed: executionPassed, evidence: runnerEvidence ? 'Evidencia verificada por el runner aislado.' : 'No existe evidencia verificada emitida por el runner aislado.' });
     const staticPassed = checks.filter((check) => ['structure', 'sast', 'manifest'].includes(check.id)).every((check) => check.passed) && (!criteria.length || criteriaResults.every((item) => item.passed) || !executionEvidence);
-    const passed = staticPassed && executionPassed;
-    return { passed, decision: passed ? 'approved' : staticPassed ? 'requires_execution' : 'rejected', checks, regression: baseline ? { compared: true, baselinePassed: Boolean(baseline.passed), currentPassed: passed } : { compared: false }, verifiedAt: this.now().toISOString(), rule: 'Nunca aprobar sin evidencia de build, tests y seguridad ejecutados' };
+    const passed = staticPassed && executionPassed && Boolean(runnerEvidence);
+    const decision = !staticPassed ? 'rejected' : passed ? 'approved' : 'INCONCLUSIVE';
+    return { passed, decision, checks, regression: baseline ? { compared: true, baselinePassed: Boolean(baseline.passed), currentPassed: passed } : { compared: false }, verifiedAt: this.now().toISOString(), rule: 'Nunca aprobar sin evidencia de build, tests y seguridad ejecutados' };
   }
 }

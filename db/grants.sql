@@ -1,13 +1,27 @@
--- Privilegios mínimos del rol de aplicación (ejecutar como axiom_owner tras db:migrate).
---   psql -d "$DB" -v ON_ERROR_STOP=1 -f db/grants.sql
-GRANT USAGE ON SCHEMA public TO axiom_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO axiom_app;
-DO $$ DECLARE f regprocedure;
+-- Privilegios del rol de aplicación. Ejecutar como owner/migrador, nunca desde la app.
+DO $$
 BEGIN
-  FOR f IN SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-           WHERE n.nspname = 'public' AND pg_get_userbyid(p.proowner) = 'axiom_owner' LOOP
-    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO axiom_app', f);
-  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'axiom_app') THEN
+    CREATE ROLE axiom_app NOLOGIN;
+  END IF;
 END $$;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO axiom_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO axiom_app;
+
+GRANT USAGE ON SCHEMA public TO axiom_app;
+
+-- Identidad: no hay SELECT directo sobre users/organizations.
+REVOKE ALL ON organizations, users FROM axiom_app;
+GRANT INSERT ON organizations, users TO axiom_app;
+GRANT INSERT, SELECT ON org_members TO axiom_app;
+GRANT EXECUTE ON FUNCTION auth_lookup_user_by_email(TEXT) TO axiom_app;
+GRANT EXECUTE ON FUNCTION auth_current_org_id() TO axiom_app;
+
+-- Las tablas de negocio siguen protegidas por RLS; el rol solo recibe DML explícito.
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+  projects, project_participants, sandbox_snapshots, ai_proposals, credit_ledger,
+  immutable_audit_logs, ai_operations, budgets, notifications, workflows,
+  engine_tasks, engine_task_events, generated_artifacts, budget_reservations,
+  event_outbox, workflow_locks, engine_repair_proposals
+TO axiom_app;
+
+-- No se permite alterar políticas ni el esquema desde el rol de aplicación.
+REVOKE CREATE ON SCHEMA public FROM axiom_app;

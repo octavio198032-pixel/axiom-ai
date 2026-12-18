@@ -230,6 +230,40 @@ export class PostgresPlatformStore {
     return mapBudget(row);
   }
 
+  async reserveBudget(orgId, { reservationId = crypto.randomUUID(), operationId, amountUsd, ttlSeconds = 900 } = {}) {
+    if (!operationId || Number(amountUsd) <= 0) throw new Error('operationId y amountUsd positivo son obligatorios.');
+    return this.withOrganization(orgId, async (client) => {
+      const result = await client.query('SELECT reserve_budget($1, $2, $3, $4, $5) AS reserved', [orgId, reservationId, operationId, Number(amountUsd), Number(ttlSeconds)]);
+      return { reservationId, operationId, amountUsd: Number(amountUsd), reserved: result.rows[0]?.reserved === true };
+    });
+  }
+
+  async enqueueOutbox(orgId, { aggregateType, aggregateId, eventType, payload = {} } = {}) {
+    return this.withOrganization(orgId, async (client) => {
+      const result = await client.query(
+        `INSERT INTO event_outbox (org_id, aggregate_type, aggregate_id, event_type, payload)
+         VALUES ($1, $2, $3, $4, $5::jsonb) RETURNING *`,
+        [orgId, aggregateType, aggregateId, eventType, JSON.stringify(payload)],
+      );
+      return result.rows[0];
+    });
+  }
+
+  async acquireWorkflowLock(orgId, workflowId, ownerId, leaseSeconds = 60) {
+    return this.withOrganization(orgId, async (client) => {
+      const result = await client.query(
+        `INSERT INTO workflow_locks (workflow_id, org_id, owner_id, lease_until)
+         VALUES ($1, $2, $3, now() + make_interval(secs => $4))
+         ON CONFLICT (workflow_id) DO UPDATE
+           SET owner_id = EXCLUDED.owner_id, lease_until = EXCLUDED.lease_until, updated_at = now()
+           WHERE workflow_locks.lease_until <= now() OR workflow_locks.owner_id = EXCLUDED.owner_id
+         RETURNING workflow_id, owner_id, lease_until`,
+        [workflowId, orgId, ownerId, Number(leaseSeconds)],
+      );
+      return result.rows[0] ?? null;
+    });
+  }
+
   async updateBudget(orgId, patch, updatedBy = null) {
     const row = await this.withOrganization(orgId, async (client) => {
       const result = await client.query(

@@ -61,6 +61,10 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - name: Preparar extensiones PostgreSQL
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d axiom -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS pgcrypto"
       - name: Crear roles (axiom_owner, axiom_app)
         env:
           PGPASSWORD: postgres

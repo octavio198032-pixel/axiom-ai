@@ -14,7 +14,9 @@
     "test:e2e": "node --test test/platform-e2e.test.mjs",
     "check": "node --check server.mjs && node --check src/app/index.mjs && node --check src/app/database.mjs && node --check src/modules/ai-orchestration/index.mjs && node --check src/modules/agent-orchestration/index.mjs && node --check scripts/healthcheck.mjs && node --check scripts/migrate.mjs",
     "healthcheck": "node scripts/healthcheck.mjs",
-    "db:migrate": "node scripts/migrate.mjs"
+    "db:migrate": "node scripts/migrate.mjs",
+    "test:db": "node --test --test-concurrency=1 test/db/*.test.mjs",
+    "db:grants": "node scripts/apply-grants.mjs"
   },
   "dependencies": {
     "pg": "^8.13.0",

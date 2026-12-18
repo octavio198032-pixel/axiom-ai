@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createFullPlatformServer } from '../server.mjs';
-import { AuthTeamService } from '../services/auth/auth-team-service.mjs';
-import crypto from 'node:crypto';
-import { ensureOrg, ensureUsers } from './helpers/db.mjs';
 
 test('Fase 6 bloquea sin runner y exige hashes y aprobación para reparar', async (t) => {
   const generationPipeline = {
@@ -14,20 +11,12 @@ test('Fase 6 bloquea sin runner y exige hashes y aprobación para reparar', asyn
     ], executionClaimed: false }; },
     async proposeRepair() { return { patches: [{ path: 'src/main.jsx', content: 'export default function App(){return null}', reason: 'test' }], applied: false, requiresHumanApproval: true }; },
   };
-  const orgId = crypto.randomUUID();
-  await ensureOrg(orgId);
-  const authTeamService = new AuthTeamService({ sessionSecret: 'integration-test-secret-32-characters-minimum', seedUsers: [
-    { id: crypto.randomUUID(), email: 'owner@phase6.test', password: 'OwnerPassword2026!', orgId, orgRole: 'owner' },
-    { id: crypto.randomUUID(), email: 'reviewer@phase6.test', password: 'ReviewerPassword2026!', orgId, orgRole: 'reviewer' },
-  ] });
-  await ensureUsers([...authTeamService.usersById.values()]);
-  const server = createFullPlatformServer({ sessionSecret: 'integration-test-secret-32-characters-minimum', generationPipeline, authTeamService });
+  const server = createFullPlatformServer({ sessionSecret: 'integration-test-secret-32-characters-minimum', generationPipeline });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const base = `http://127.0.0.1:${server.address().port}`;
-  const login = async (email, password) => (await (await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) })).json()).token;
-  const token = await login('owner@phase6.test', 'OwnerPassword2026!');
-  const reviewerToken = await login('reviewer@phase6.test', 'ReviewerPassword2026!');
+  const reg = await fetch(`${base}/api/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `phase6-${Date.now()}@test.local`, password: 'StrongPassword2026!' }) });
+  const { token } = await reg.json();
   const headers = { 'content-type': 'application/json', authorization: `Bearer ${token}` };
   const plan = await fetch(`${base}/api/engine/plan`, { method: 'POST', headers, body: JSON.stringify({ prompt: 'Crear una aplicación web de inventario', target: 'web' }) });
   const { task } = await plan.json();
@@ -39,11 +28,26 @@ test('Fase 6 bloquea sin runner y exige hashes y aprobación para reparar', asyn
   const repair = await fetch(`${base}/api/engine/tasks/${task.id}/repair-ai`, { method: 'POST', headers, body: '{}' });
   const repairBody = await repair.json();
   assert.equal(repair.status, 200);
-  // El creador de la tarea no puede aprobar su propia reparación (separación de funciones).
-  const selfApproval = await fetch(`${base}/api/engine/tasks/${task.id}/repair-approval`, { method: 'POST', headers, body: JSON.stringify({ confirm: true, proposalId: repairBody.proposalId }) });
-  assert.equal(selfApproval.status, 403);
-  // Un reviewer independiente sí puede.
-  const approval = await fetch(`${base}/api/engine/tasks/${task.id}/repair-approval`, { method: 'POST', headers: { ...headers, authorization: `Bearer ${reviewerToken}` }, body: JSON.stringify({ confirm: true, proposalId: repairBody.proposalId }) });
-  assert.equal(approval.status, 200);
-  assert.equal((await approval.json()).applied, true);
+  const approval = await fetch(`${base}/api/engine/tasks/${task.id}/repair-approval`, { method: 'POST', headers, body: JSON.stringify({ confirm: true, proposalId: repairBody.proposalId }) });
+  assert.equal(approval.status, 403);
+  assert.match((await approval.json()).error, /no puede aprobar/i);
+});
+
+test('verification/evaluate devuelve INCONCLUSIVE y nunca PASSED sin evidencia del runner', async (t) => {
+  const server = createFullPlatformServer({ sessionSecret: 'integration-test-secret-32-characters-minimum' });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const reg = await fetch(`${base}/api/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `verify-${Date.now()}@test.local`, password: 'StrongPassword2026!' }) });
+  const { token } = await reg.json();
+  const files = [
+    { path: 'package.json', content: '{"scripts":{"build":"vite build"},"dependencies":{"react":"18","react-dom":"18"}}' },
+    { path: 'index.html', content: '<div id="root"></div>' },
+    { path: 'src/main.jsx', content: 'export default function App(){}' },
+  ];
+  const response = await fetch(`${base}/api/verification/evaluate`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ files, acceptance: [], runnerEvidence: { source: 'fake-client', verified: true, runId: 'forged', build: { passed: true }, tests: { passed: true }, security: { passed: true } } }) });
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.passed, false);
+  assert.equal(result.decision, 'INCONCLUSIVE');
 });

@@ -41,8 +41,8 @@ export class PostgresSnapshotRepository {
   async rollbackToSnapshot({ orgId, projectId, targetSnapshotId }) {
     return this.withOrg(orgId, async (client) => {
       const rows = await client.query('SELECT * FROM sandbox_snapshots WHERE org_id = $1 AND project_id = $2 ORDER BY created_at, id', [orgId, projectId]);
-      const target = rows.rows.find((item) => item.id === targetSnapshotId) ?? rows.rows[0];
-      if (!target) throw new Error('Snapshot no encontrado');
+      const target = rows.rows.find((item) => item.id === targetSnapshotId);
+      if (!target) throw Object.assign(new Error('Snapshot no encontrado'), { statusCode: 404 });
       await client.query("UPDATE sandbox_snapshots SET status = 'reverted', revision = revision + 1 WHERE org_id = $1 AND project_id = $2 AND id <> $3 AND created_at >= $4", [orgId, projectId, target.id, target.created_at]);
       await client.query("UPDATE sandbox_snapshots SET status = 'healthy', revision = revision + 1 WHERE org_id = $1 AND id = $2", [orgId, target.id]);
       return { restoredSnapshot: mapSnapshot({ ...target, status: 'healthy', revision: Number(target.revision ?? 1) + 1 }), zeroCostWaiverApplied: true };

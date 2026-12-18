@@ -200,7 +200,7 @@ test('Seguridad: developer no puede forzar override y owner queda bloqueado sin 
   const reg = await fetch(`${baseUrl}/api/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'gate@example.com', password: 'Password2026!' }),
+    body: JSON.stringify({ email: `gate-${UNIQ}@test.local`, password: 'Password2026!' }),
   });
   const { token } = await reg.json();
   const analysis = await fetch(`${baseUrl}/api/workspace/analyze`, {
@@ -226,7 +226,7 @@ test('Rollback: snapshot inexistente devuelve 404 y no concede crédito', async 
   const reg = await fetch(`${baseUrl}/api/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'rollback@example.com', password: 'Password2026!' }),
+    body: JSON.stringify({ email: `rollback-${UNIQ}@test.local`, password: 'Password2026!' }),
   });
   const { token } = await reg.json();
   const response = await fetch(`${baseUrl}/api/projects/project-unknown/rollback`, {

@@ -151,6 +151,29 @@ test('Config: en producción SESSION_SECRET es obligatorio', () => {
   assert.ok(loadConfig({ NODE_ENV: 'development' }).sessionSecret);
 });
 
+test('body inválido: JSON malformado devuelve 400 (no 500)', async () => {
+  const ctx = await startServer();
+  try {
+    const res = await fetch(`${ctx.base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{no-es-json' });
+    assert.equal(res.status, 400);
+    const payload = await res.json();
+    assert.match(payload.error, /JSON/);
+  } finally { await ctx.close(); }
+});
+
+test('presupuesto: valores negativos o no numéricos se rechazan con 422', async () => {
+  const ctx = await startServer();
+  try {
+    const reg = await ctx.api('POST', '/api/auth/register', { body: { email: `bg-${UNIQ}-x.test@test.local`, password: 'Password123456!' } });
+    const neg = await ctx.api('PUT', '/api/ai/budget', { token: reg.json.token, body: { monthlyBudgetUsd: -5 } });
+    assert.equal(neg.status, 422);
+    const nan = await ctx.api('PUT', '/api/ai/budget', { token: reg.json.token, body: { dailyBudgetUsd: 'abc' } });
+    assert.equal(nan.status, 422);
+    const ok = await ctx.api('PUT', '/api/ai/budget', { token: reg.json.token, body: { monthlyBudgetUsd: 10 } });
+    assert.equal(ok.status, 200);
+  } finally { await ctx.close(); }
+});
+
 test('logout: el token queda revocado y no se puede reutilizar', async () => {
   const ctx = await startServer();
   try {

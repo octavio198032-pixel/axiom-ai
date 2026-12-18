@@ -69,6 +69,10 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d axiom -v ON_ERROR_STOP=1 -v owner_password=ownerpw -v app_password=apppw -f db/roles.sql
+      - name: Preparar permisos del esquema para el owner
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d axiom -v ON_ERROR_STOP=1 -c "GRANT USAGE, CREATE ON SCHEMA public TO axiom_owner"
       - name: Migrar con el rol owner
         env:
           DATABASE_URL: postgresql://axiom_owner:ownerpw@localhost:5432/axiom

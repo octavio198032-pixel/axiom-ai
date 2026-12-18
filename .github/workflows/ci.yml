@@ -109,7 +109,7 @@ jobs:
         run: psql -h localhost -U axiom_owner -d axiom -v ON_ERROR_STOP=1 -f db/grants.sql
       - name: Tests DB con el rol migrador
         env:
-          DATABASE_URL: postgresql://axiom_owner:ownerpw@localhost:5432/axiom
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/axiom
         run: npm run test:db
       - name: Tests con el rol de aplicación (RLS activo)
         env:

@@ -12,6 +12,7 @@ COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY server.mjs ./
+COPY scripts ./scripts
 COPY services ./services
 # routes/ fue eliminado; las rutas actuales viven en server.mjs y services/.
 COPY src ./src

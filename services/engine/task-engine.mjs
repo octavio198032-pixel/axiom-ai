@@ -11,7 +11,7 @@ export class TaskEngine {
     if (!['web','mobile','desktop','api'].includes(target)) throw new Error('Target no admitido');
     const resolved=this.registry.resolve({prompt,target});
     const capabilityPlan=this.capabilityManager?.analyze({prompt,target:resolved.domain}) ?? null;
-    const task={id:crypto.randomUUID(),orgId,userId,projectId,prompt:prompt.trim(),target:resolved.domain,skills:resolved.skills,approvalsRequired:resolved.approvalsRequired,capabilityPlan,state:'planned',createdAt:this.now().toISOString(),updatedAt:this.now().toISOString(),artifacts:[],verification:null,execution:null,events:[]};
+    const task={id:crypto.randomUUID(),orgId,userId,projectId,prompt:prompt.trim(),target:resolved.domain,skills:resolved.skills,approvalsRequired:resolved.approvalsRequired,capabilityPlan,state:'planned',revision:1,createdAt:this.now().toISOString(),updatedAt:this.now().toISOString(),artifacts:[],verification:null,execution:null,events:[]};
     this.tasks.set(task.id,task); this.event(task,'planned',{skillCount:task.skills.length}); return structuredClone(task);
   }
   transition(taskId,next,actorId) { const t=this.tasks.get(taskId); if(!t) throw new Error('Tarea no encontrada'); if(!TRANSITIONS[t.state]?.includes(next)) throw new Error(`Transición no permitida: ${t.state} -> ${next}`); t.state=next;t.updatedAt=this.now().toISOString();this.event(t,next,{actorId});return structuredClone(t); }
@@ -21,6 +21,7 @@ export class TaskEngine {
   attachExecution(taskId,result) { const t=this.tasks.get(taskId); if(!t) throw new Error('Tarea no encontrada'); if(t.state!=='running') throw new Error('La tarea no está en ejecución'); t.execution=result; t.updatedAt=this.now().toISOString(); this.event(t,'execution_completed',{status:result.status,passed:result.passed === true}); return structuredClone(t); }
   event(t,type,metadata={}) { t.events.push({id:crypto.randomUUID(),type,at:this.now().toISOString(),metadata}); }
   get(taskId,orgId) { const t=this.tasks.get(taskId); return t&&t.orgId===orgId?structuredClone(t):null; }
+  hydrate(task) { if (task?.id && task?.orgId) this.tasks.set(task.id, structuredClone(task)); return task?.id ? this.get(task.id, task.orgId) : null; }
 }
 export function generateWebScaffold({name,prompt}) {
   const slug=safeSlug(name || prompt.split(/\s+/).slice(0,5).join('-'));

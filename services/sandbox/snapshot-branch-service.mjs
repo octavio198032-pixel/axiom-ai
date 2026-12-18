@@ -6,7 +6,8 @@ export class SnapshotBranchService {
     this.snapshotsByProject = new Map();
   }
 
-  seedInitialBranch(projectId, actorId = 'system') {
+  seedInitialBranch(projectId, actorId = 'system', legacyActorId = null) {
+    if (legacyActorId !== null) [projectId, actorId] = [actorId, legacyActorId];
     if (this.snapshotsByProject.has(projectId)) {
       return this.snapshotsByProject.get(projectId);
     }

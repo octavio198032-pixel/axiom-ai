@@ -93,18 +93,61 @@ Ejecución con credenciales del operador:
 psql "postgresql://postgres:<password>@<host>:5432/postgres" -v ON_ERROR_STOP=1 -f supabase/tests/rls_isolation.sql
 ```
 
-## 6. Pendiente para conectar el backend (requiere credenciales)
+## 6. Conexión del backend
 
-1. **Rol con `LOGIN`.** Crear un rol de conexión que herede de `axiom_app`, nunca desde el repositorio, con una contraseña generada por el operador:
-   ```sql
-   CREATE ROLE axiom_backend LOGIN PASSWORD '<generado>' IN ROLE axiom_app;
-   ```
-2. **Cadena de conexión.** El plan gratuito expone la conexión directa (`db.<ref>.supabase.co:5432`) solo por IPv6. En entornos IPv4 hay que usar el *Session pooler* (`aws-0-sa-east-1.pooler.supabase.com:5432`) con usuario `axiom_backend.<ref>`. El *Transaction pooler* (puerto 6543) no sirve para AXIOM porque las transacciones de RLS dependen de `SET LOCAL app.current_org_id` y de `FOR UPDATE`, que exigen estado de sesión.
-   ```
-   DATABASE_URL=postgresql://axiom_backend.<ref>:<password>@aws-0-sa-east-1.pooler.supabase.com:5432/postgres?sslmode=require
-   ```
-3. **Ejecutar la batería de integración del repositorio** contra Supabase: `DATABASE_URL=<cadena del pooler> npm test`. Los 14 tests de integración (`test/db/rls-isolation.test.mjs`, `test/integration/budget-reservations.test.mjs`, etc.) hoy se saltan por falta de `DATABASE_URL`. Ojo: `migrateDatabase` se ejecuta con el rol de `DATABASE_URL`; para eso hace falta una URL adicional con `postgres` o la CLI de Supabase (`supabase db push`).
-4. **CI.** Añadir un workflow que ejecute `supabase db push` y `supabase/tests/rls_isolation.sql` contra una rama o proyecto efímero de Supabase antes de fusionar cambios de esquema.
+### 6.1 Rol de conexión `axiom_backend`
+
+Creado en `axiom-ai-dev` con una contraseña aleatoria de 28 caracteres (no está en el repositorio). La plantilla reutilizable es `supabase/scripts/create_connection_roles.sql`, que recibe la contraseña por variable de `psql`.
+
+```sql
+CREATE ROLE axiom_backend LOGIN PASSWORD :'backend_password'
+  NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE INHERIT IN ROLE axiom_app;
+GRANT axiom_app TO axiom_backend WITH INHERIT TRUE, SET TRUE;
+```
+
+**Error encontrado y corregido.** El rol se creó inicialmente con `NOINHERIT`. En PostgreSQL 16 la membresía hereda el `INHERIT` del rol en el momento de la concesión, así que la membresía quedó con `inherit_option = false` y `axiom_backend` no veía ninguna tabla (`relation "organizations" does not exist`). Se corrigió con `ALTER ROLE ... INHERIT` y una nueva concesión con `WITH INHERIT TRUE, SET TRUE`. Verificado: `has_table_privilege('axiom_backend','projects','SELECT') = true`, `rolbypassrls = false`.
+
+### 6.2 Cadena de conexión
+
+La conexión directa (`db.<ref>.supabase.co`) solo resuelve por IPv6 en el plan gratuito. Se usa el *Session pooler* `aws-1-sa-east-1.pooler.supabase.com:5432` (`aws-0-...` no reconoce el usuario). El *Transaction pooler* (puerto 6543) no sirve porque AXIOM depende de `SET LOCAL app.current_org_id` y de `FOR UPDATE`.
+
+```bash
+DATABASE_URL="postgresql://axiom_backend.<ref>:<password>@aws-1-sa-east-1.pooler.supabase.com:5432/postgres?sslmode=verify-full"
+DB_SSL=true
+DB_SSL_ROOT_CERT=/ruta/a/supabase-root-2021-ca.crt
+```
+
+**Error encontrado y corregido.** Con `pg` 8, `sslmode=require` equivale a `verify-full` y el CA de Supabase no está en el almacén del sistema (`SELF_SIGNED_CERT_IN_CHAIN`). La CA se extrajo del propio pooler (`openssl s_client -starttls postgres`) y es `Supabase Root 2021 CA` (válida hasta 2031). Para el código se añadió el soporte opcional `DB_SSL_ROOT_CERT` en `databaseOptions` (carga un PEM en `ssl.ca` y falla con un mensaje claro si la ruta no existe). Es retrocompatible: sin la variable no cambia nada. Cubierto por 3 tests unitarios.
+
+### 6.3 Resultados contra Supabase real
+
+Ejecutados con `axiom_backend` (sin `BYPASSRLS`, por lo que RLS se aplica de verdad) sobre `axiom-ai-dev`:
+
+| Suite | Resultado |
+|---|---|
+| `test:unit` | 51 / 51 (antes de los nuevos tests: 48) |
+| `test:integration` | 8 / 8 (1 saltado: Docker) |
+| `test:contract` | 18 / 18 |
+| `test:e2e` | 8 / 8 |
+| `test:db` (PostgreSQL 16 local, rol migrador) | 8 / 8 |
+| `test:integration` con `axiom_app` en PostgreSQL 16 local | 8 / 8 |
+
+Los tests dejan fixtures en el proyecto de desarrollo (en CI usan bases efímeras y no limpian). Se vació la base con `supabase/scripts/cleanup_test_data.sql`, que desactiva el trigger de auditoría solo dentro de una transacción.
+
+`test:db` no se ejecuta contra Supabase porque necesita un rol migrador (dueño de las tablas); el rol `postgres` no tiene contraseña conocida y no se reutiliza.
+
+### 6.4 CI (`.github/workflows/supabase-rls.yml`)
+
+Ejecuta `test:unit`, `test:integration`, `test:contract` y `test:e2e` con el rol de aplicación en PRs que tocan `db/`, `supabase/`, `services/`, `server.mjs` o `src/app/database.mjs`, y en ejecución manual. Antes verifica que el rol no es superusuario ni `BYPASSRLS`. No se ejecuta en PRs de forks (sin acceso a secretos).
+
+**Pendiente (requiere tu token de GitHub):** el token disponible devolvió `403 Resource not accessible by integration` al intentar crear secretos de Actions. Hay que crear dos secretos del repositorio:
+
+| Secreto | Valor |
+|---|---|
+| `SUPABASE_DEV_DATABASE_URL` | `postgresql://axiom_backend.<ref>:<password>@aws-1-sa-east-1.pooler.supabase.com:5432/postgres?sslmode=verify-full` |
+| `SUPABASE_DEV_CA_CERT` | Contenido PEM de `Supabase Root 2021 CA` |
+
+Con `gh` autenticado con un token que tenga `secrets:write`: `gh secret set SUPABASE_DEV_DATABASE_URL` y `gh secret set SUPABASE_DEV_CA_CERT < supabase-root-2021-ca.crt`.
 
 ## 7. Hallazgos residuales (no corregidos por ser decisiones de diseño existentes)
 
@@ -118,4 +161,6 @@ psql "postgresql://postgres:<password>@<host>:5432/postgres" -v ON_ERROR_STOP=1 
 
 ## 8. Promoción posterior
 
-Para promover a producción se recomienda crear un proyecto Supabase separado (`axiom-ai-prod`), aplicar las cuatro migraciones en orden (`supabase db push`), ejecutar `rls_isolation.sql`, crear el rol `axiom_backend` con `LOGIN` en ese proyecto y volver a correr los tests de integración. No se debe copiar la contraseña entre entornos.
+Para promover a producción se recomienda crear un proyecto Supabase separado (`axiom-ai-prod`) y aplicar las cuatro migraciones en orden con un rol migrador (desde el SQL editor o con la CLI enlazada al proyecto, no con `supabase db push` sobre `axiom-ai-dev`, cuyo historial no coincide). Después ejecutar `supabase/tests/rls_isolation.sql` como migrador, crear `axiom_backend` con `supabase/scripts/create_connection_roles.sql` usando una contraseña nueva, extraer la CA de ese pooler y volver a correr los tests. No se debe copiar la contraseña entre entornos.
+
+Antes de promover conviene cerrar los hallazgos residuales de la sección 7, al menos la validación de `p_org_id` en las funciones `SECURITY DEFINER`.

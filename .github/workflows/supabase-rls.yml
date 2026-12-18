@@ -1,0 +1,69 @@
+name: Supabase RLS (dev)
+
+# Ejecuta los tests de aplicación contra el proyecto Supabase de desarrollo con el rol
+# axiom_backend (miembro de axiom_app, sin BYPASSRLS), de modo que RLS se aplica de verdad.
+# Los tests crean fixtures en el proyecto de desarrollo; ejecutar después
+# supabase/scripts/cleanup_test_data.sql si se quiere dejarlo vacío.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'db/**'
+      - 'supabase/**'
+      - 'src/app/database.mjs'
+      - 'services/**'
+      - 'server.mjs'
+      - '.github/workflows/supabase-rls.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-dev-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  OPENAI_API_KEY: ''
+  ANTHROPIC_API_KEY: ''
+  GOOGLE_AI_API_KEY: ''
+  AXIOM_LLM_API_KEY: ''
+
+jobs:
+  rls:
+    # Los secretos no están disponibles en PRs de forks; allí se omite el job.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Validar secretos de Supabase dev
+        env:
+          URL: ${{ secrets.SUPABASE_DEV_DATABASE_URL }}
+          CA: ${{ secrets.SUPABASE_DEV_CA_CERT }}
+        run: |
+          set -euo pipefail
+          test -n "$URL" || { echo 'Falta el secreto SUPABASE_DEV_DATABASE_URL' >&2; exit 1; }
+          test -n "$CA" || { echo 'Falta el secreto SUPABASE_DEV_CA_CERT' >&2; exit 1; }
+          printf '%s\n' "$CA" > "$RUNNER_TEMP/supa-ca.crt"
+          echo "DATABASE_URL=${URL}&sslrootcert=$RUNNER_TEMP/supa-ca.crt" >> "$GITHUB_ENV"
+      - name: Comprobar que el rol no es privilegiado
+        run: |
+          set -euo pipefail
+          node --input-type=module -e "
+            import pg from 'pg';
+            const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+            const { rows } = await pool.query('SELECT rolsuper, rolbypassrls, rolinherit FROM pg_roles WHERE rolname = current_user');
+            console.log(rows[0]);
+            if (rows[0]?.rolsuper || rows[0]?.rolbypassrls) { console.error('El rol debe tener RLS activo'); process.exit(1); }
+            await pool.end();
+          "
+      - run: npm run test:unit
+      - run: npm run test:integration
+      - run: npm run test:contract
+      - run: npm run test:e2e

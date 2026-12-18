@@ -118,7 +118,7 @@ export class SandboxAdapter {
       const pkg = JSON.parse(await fs.readFile(pkgPath, 'utf8'));
       if (!pkg.scripts?.build) throw new Error('package.json no declara script build');
       const hasTests = typeof pkg.scripts.test === 'string' && pkg.scripts.test.trim().length > 0;
-      const script = `npm install --offline --ignore-scripts --no-audit --no-fund && npm run build${hasTests ? ' && npm run test -- --run' : ''}`;
+      const script = `trap 'rm -rf node_modules' EXIT; npm install --offline --ignore-scripts --no-audit --no-fund && npm run build${hasTests ? ' && npm run test -- --run' : ''}`;
       const args = ['run', '--rm', '--pull=never', '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit', String(this.pidsLimit), '--memory', this.memory, '--cpus', String(this.cpus), '--user', '10001:10001', '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m', '--tmpfs', '/home/node:rw,noexec,nosuid,size=32m', '--mount', `type=bind,src=${root},dst=/workspace`, '--workdir', '/workspace', this.image, 'sh', '-lc', script];
       const result = await runProcess(this.dockerBin, args, { timeoutMs: this.timeoutMs });
       const passed = result.code === 0 && !result.timedOut;

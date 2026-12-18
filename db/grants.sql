@@ -10,7 +10,7 @@ GRANT USAGE ON SCHEMA public TO axiom_app;
 
 -- Identidad: no hay SELECT directo sobre users/organizations.
 REVOKE ALL ON organizations, users FROM axiom_app;
-GRANT INSERT ON organizations, users TO axiom_app;
+GRANT INSERT, SELECT, UPDATE ON organizations, users TO axiom_app;
 GRANT INSERT, SELECT ON org_members TO axiom_app;
 GRANT EXECUTE ON FUNCTION auth_lookup_user_by_email(TEXT) TO axiom_app;
 GRANT EXECUTE ON FUNCTION auth_current_org_id() TO axiom_app;

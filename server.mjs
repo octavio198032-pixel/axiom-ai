@@ -106,6 +106,7 @@ export function createFullPlatformServer({
   sessionSecret = SESSION_SECRET,
   allowedOrigins = ALLOWED_ORIGINS,
   authRateLimiter = new RateLimiter({ limit: 20, windowMs: 60_000 }),
+  authenticatedRateLimiter = new RateLimiter({ limit: 200, windowMs: 60_000 }),
   aiOrchestrator = createAIOrchestrator(),
   aiAdministrator = null,
   capabilityDiscovery = null,
@@ -135,6 +136,7 @@ export function createFullPlatformServer({
   const notificationsStore = new Map();
   const auditLogStore = new Map();
   const agentWorkflowsStore = new Map();
+  const revokedTokens = new Set();
   taskEngine ??= new TaskEngine({ capabilityManager });
   taskRepository ??= pool ? new PostgresTaskRepository(pool) : null;
   snapshotService ??= pool ? new PostgresSnapshotRepository(pool) : new SnapshotBranchService();
@@ -332,9 +334,9 @@ export function createFullPlatformServer({
           email: body.email,
           password: body.password,
           displayName: body.displayName,
-          orgId: body.orgId ?? crypto.randomUUID(),
+          orgId: crypto.randomUUID(),
           organizationName: body.organizationName ?? body.displayName ?? body.email,
-          createOrganization: !body.orgId,
+          createOrganization: true,
           preferredLang: activeLang,
           lang: activeLang,
         });
@@ -354,7 +356,7 @@ export function createFullPlatformServer({
       // 2. Guarda de Sesión y Aislamiento Multi-Tenant
       const authHeader = req.headers.authorization ?? '';
       const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
-      const claims = token ? verifySessionToken(token, sessionSecret) : null;
+      const claims = token && !revokedTokens.has(token) ? verifySessionToken(token, sessionSecret) : null;
       if (token && !claims) {
         return sendJson(res, 401, {
           error: activeLang === 'en' ? 'Invalid or expired session token' : 'Token de sesión inválido o expirado',
@@ -369,6 +371,12 @@ export function createFullPlatformServer({
       const orgId = claims.orgId;
       const userId = claims.userId;
       const orgRole = claims.orgRole;
+      if (method === 'POST' && path === '/api/auth/logout') {
+        revokedTokens.add(token);
+        return sendJson(res, 200, { ok: true }, req);
+      }
+      const authenticatedRate = authenticatedRateLimiter.check(`${claims.userId}:${req.socket.remoteAddress ?? 'unknown'}`);
+      if (!authenticatedRate.allowed) return sendJson(res, 429, { error: 'Demasiadas solicitudes autenticadas' }, req, { 'Retry-After': String(authenticatedRate.retryAfterSeconds) });
 
       if (method === 'GET' && path === '/api/engine/capabilities') {
         return sendJson(res, 200, { capabilities: capabilityManager.registry.list(), policy: { autoGrantExecution: false, networkAccess: 'denied_by_default', productionAccess: 'approval_required' } }, req);
@@ -409,6 +417,7 @@ export function createFullPlatformServer({
       if (engineGenerateMatch && method === 'POST') {
         const task = await getEngineTask(engineGenerateMatch[1], orgId);
         if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+        if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
         taskEngine.transition(task.id, 'generating', userId);
         const artifacts = generateWebScaffold({ name: body.name, prompt: task.prompt });
         taskEngine.attachArtifacts(task.id, artifacts);
@@ -538,7 +547,10 @@ export function createFullPlatformServer({
         taskEngine.attachExecution(task.id, result);
         taskEngine.transition(task.id, result.passed === true ? 'execution_passed' : 'execution_failed', userId);
         await persistEngineTask(taskEngine.get(task.id, orgId));
-        return sendJson(res, 200, { task: await getEngineTask(task.id, orgId), execution: result, sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req);
+        const verifiedExecutionEvidence = result.executionEvidence && sandboxAdapter.verifyEvidence(result.executionEvidence)
+          ? result.executionEvidence
+          : null;
+        return sendJson(res, 200, { task: await getEngineTask(task.id, orgId), execution: { ...result, executionEvidence: verifiedExecutionEvidence }, sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req);
       }
 
       if (method === 'POST' && path === '/api/intelligence/scan') {
@@ -623,7 +635,7 @@ export function createFullPlatformServer({
       const agentWorkflowMatch = path.match(/^\/api\/agent-workflows\/([^/]+)(?:\/run)?$/);
       if (method === 'POST' && path === '/api/agent-workflows') {
         if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para crear workflows multiagente' }, req);
-        const workflow = effectiveAgentOrchestrator.createWorkflow({ organizationId: orgId, projectId: body.projectId ?? 'default-project', goal: body.goal, mode: body.mode ?? 'automatic', limits: body.limits });
+        const workflow = effectiveAgentOrchestrator.createWorkflow({ organizationId: orgId, projectId: body.projectId ?? 'default-project', goal: body.goal, mode: body.mode ?? 'automatic', limits: { maxWorkflowCostUsd: Math.min(50, Math.max(0, Number(body.limits?.maxWorkflowCostUsd ?? 10))), maxParallelAgents: Math.min(8, Math.max(1, Number(body.limits?.maxParallelAgents ?? 4))), maxDurationMinutes: Math.min(120, Math.max(1, Number(body.limits?.maxDurationMinutes ?? 30))), maxRepairAttempts: Math.min(5, Math.max(0, Number(body.limits?.maxRepairAttempts ?? 3))) } });
         workflow.createdBy = userId;
         agentWorkflowsStore.set(`${orgId}:${workflow.id}`, workflow);
         if (platformStore) await platformStore.createOrUpdateWorkflow(workflow);
@@ -991,7 +1003,7 @@ export function createFullPlatformServer({
       // 4. Compuerta de Aprobación de Propuesta
       const approveMatch = path.match(/^\/api\/proposals\/([^/]+)\/approve$/);
       if (method === 'POST' && approveMatch) {
-        if (!['owner', 'admin', 'developer'].includes(orgRole)) {
+        if (!['owner', 'admin', 'reviewer'].includes(orgRole)) {
           return sendJson(res, 403, { error: activeLang === 'en' ? 'Insufficient role to approve proposals' : 'Rol insuficiente para aprobar propuestas' }, req);
         }
         const proposal = proposalRepository
@@ -1000,7 +1012,7 @@ export function createFullPlatformServer({
         if (!proposal || proposal.orgId !== orgId) {
           return sendJson(res, 404, { error: 'Propuesta no encontrada' }, req);
         }
-        if (!proposal.sastReport.passed && !body.overrideSecurity) {
+        if (!proposal.sastReport.passed) {
           return sendJson(res, 409, {
             status: 'blocked_security',
             error: activeLang === 'en'

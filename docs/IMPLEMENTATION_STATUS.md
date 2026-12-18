@@ -30,7 +30,7 @@
 ## No habilitado todavía (no declarar como terminado)
 - Persistencia de tareas y artefactos conectada al PostgreSQL real.
 - Integración de agentes con llamadas LLM para escribir y modificar código.
-- Runner Docker/microVM, ejecución de builds, preview HMR y terminal controlada.
+- Preview HMR, terminal interactiva y microVM; el runner Docker aislado de builds/tests ya está implementado, con evidencia firmada y verificación interna.
 - Ciclo automático de depuración con tests reales.
 - Adaptadores de despliegue web.
 - Generadores de proyectos móviles iOS/Android y aplicaciones Windows.

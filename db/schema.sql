@@ -533,3 +533,37 @@ ALTER TABLE engine_repair_proposals FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS p_engine_repairs_isolation ON engine_repair_proposals;
 CREATE POLICY p_engine_repairs_isolation ON engine_repair_proposals
   USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());
+
+-- Contexto de usuario para el login y auditoría append-only.
+CREATE OR REPLACE FUNCTION auth_current_user_id() RETURNS UUID AS $$
+  SELECT NULLIF(current_setting('app.current_user_id', true), '')::UUID;
+$$ LANGUAGE SQL STABLE;
+DROP POLICY IF EXISTS p_org_members_self_login ON org_members;
+CREATE POLICY p_org_members_self_login ON org_members FOR SELECT
+  USING (user_id = auth_current_user_id());
+CREATE OR REPLACE FUNCTION prevent_immutable_audit_mutation() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'immutable_audit_logs es de solo inserción';
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS trg_audit_no_update ON immutable_audit_logs;
+CREATE TRIGGER trg_audit_no_update BEFORE UPDATE OR DELETE ON immutable_audit_logs
+  FOR EACH ROW EXECUTE FUNCTION prevent_immutable_audit_mutation();
+DROP TRIGGER IF EXISTS trg_audit_no_truncate ON immutable_audit_logs;
+CREATE TRIGGER trg_audit_no_truncate BEFORE TRUNCATE ON immutable_audit_logs
+  FOR EACH STATEMENT EXECUTE FUNCTION prevent_immutable_audit_mutation();
+
+-- Sesiones revocadas (logout / revocación): denylist de tokens por jti.
+CREATE TABLE IF NOT EXISTS revoked_sessions (
+  jti TEXT PRIMARY KEY,
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  revoked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_revoked_sessions_exp ON revoked_sessions(expires_at);
+ALTER TABLE revoked_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE revoked_sessions FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS p_revoked_sessions_isolation ON revoked_sessions;
+CREATE POLICY p_revoked_sessions_isolation ON revoked_sessions
+  USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createFullPlatformServer } from '../../server.mjs';
+const UNIQ = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 function mockOrchestrator() {
   return {
@@ -25,7 +26,7 @@ test('contrato: crea y consulta una operación AI autenticada', async (t) => {
   const baseUrl = `http://127.0.0.1:${port}`;
   const register = await fetch(`${baseUrl}/api/auth/register`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'ai-operation@test.local', password: 'Password2026!', displayName: 'AI User' }),
+    body: JSON.stringify({ email: `ai-operation-${UNIQ}@test.local`, password: 'Password2026!', displayName: 'AI User' }),
   });
   const { token } = await register.json();
   const response = await fetch(`${baseUrl}/api/ai/operations`, {
@@ -59,7 +60,7 @@ test('contrato: AI rechaza petición sin mensajes ni archivos', async (t) => {
   const { port } = server.address();
   const register = await fetch(`http://127.0.0.1:${port}/api/auth/register`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'ai-invalid@test.local', password: 'Password2026!', displayName: 'AI User' }),
+    body: JSON.stringify({ email: `ai-invalid-${UNIQ}@test.local`, password: 'Password2026!', displayName: 'AI User' }),
   });
   const { token } = await register.json();
   const response = await fetch(`http://127.0.0.1:${port}/api/ai/operations`, {
@@ -76,7 +77,7 @@ test('contrato: organización obtiene presupuesto, proyectos, alertas y onboardi
   const baseUrl = `http://127.0.0.1:${port}`;
   const register = await fetch(`${baseUrl}/api/auth/register`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'platform-controls@test.local', password: 'Password2026!', displayName: 'Platform Admin' }),
+    body: JSON.stringify({ email: `platform-controls-${UNIQ}@test.local`, password: 'Password2026!', displayName: 'Platform Admin' }),
   });
   const { token } = await register.json();
   const headers = { Authorization: `Bearer ${token}` };
@@ -106,7 +107,7 @@ test('contrato: workspace assist envía contexto al Gateway y devuelve routing',
   t.after(() => server.close());
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
-  const register = await fetch(`${baseUrl}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'workspace-assist@test.local', password: 'Password2026!', displayName: 'Workspace User' }) });
+  const register = await fetch(`${baseUrl}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: `workspace-assist-${UNIQ}@test.local`, password: 'Password2026!', displayName: 'Workspace User' }) });
   const { token } = await register.json();
   const response = await fetch(`${baseUrl}/api/workspace/assist`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'review_security', projectId: 'secure-project', files: [{ path: 'src/service.js', content: 'export const value = 1;' }], ast: { nodeCount: 4 }, sast: { findings: [{ rule: 'demo' }] } }) });
   assert.equal(response.status, 200);
@@ -124,7 +125,7 @@ test('contrato: workspace assist rechaza acciones desconocidas', async (t) => {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const { port } = server.address();
-  const register = await fetch(`http://127.0.0.1:${port}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'workspace-invalid@test.local', password: 'Password2026!', displayName: 'Workspace User' }) });
+  const register = await fetch(`http://127.0.0.1:${port}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: `workspace-invalid-${UNIQ}@test.local`, password: 'Password2026!', displayName: 'Workspace User' }) });
   const { token } = await register.json();
   const response = await fetch(`http://127.0.0.1:${port}/api/workspace/assist`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'delete_everything', files: [{ path: 'src/a.js', content: 'export const a = 1;' }] }) });
   assert.equal(response.status, 422);
@@ -136,7 +137,7 @@ test('contrato: crea, ejecuta y consulta un workflow multiagente', async (t) => 
   t.after(() => server.close());
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
-  const register = await fetch(`${baseUrl}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'agent-workflow@test.local', password: 'Password2026!', displayName: 'Agent User' }) });
+  const register = await fetch(`${baseUrl}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: `agent-workflow-${UNIQ}@test.local`, password: 'Password2026!', displayName: 'Agent User' }) });
   const { token } = await register.json();
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
   const create = await fetch(`${baseUrl}/api/agent-workflows`, { method: 'POST', headers, body: JSON.stringify({ goal: 'Crear aplicación de gestión de inventario', mode: 'automatic' }) });

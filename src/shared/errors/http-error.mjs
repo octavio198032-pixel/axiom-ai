@@ -7,6 +7,3 @@ export class HttpError extends Error {
   }
 }
 
-export function statusFromError(error) {
-  return Number.isInteger(error?.statusCode) ? error.statusCode : 400;
-}

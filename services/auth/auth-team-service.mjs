@@ -110,7 +110,7 @@ export class AuthTeamService {
         displayName: cleanName,
         passwordHash: hashPassword(password),
         orgId,
-        orgRole: 'developer',
+        orgRole: createOrganization ? 'owner' : 'developer',
         preferredLang: resolvedLang,
       };
 
@@ -174,9 +174,9 @@ export class AuthTeamService {
       const user = rows[0];
       await client.query(
         `INSERT INTO org_members (org_id, user_id, org_role)
-         VALUES ($1, $2, 'developer')
+         VALUES ($1, $2, $3)
          ON CONFLICT (org_id, user_id) DO NOTHING`,
-        [orgId, user.id]
+        [orgId, user.id, createOrganization ? 'owner' : 'developer']
       );
 
       await client.query('COMMIT');
@@ -187,7 +187,7 @@ export class AuthTeamService {
           email: user.email,
           displayName: user.display_name,
           orgId,
-          orgRole: 'developer',
+          orgRole: createOrganization ? 'owner' : 'developer',
           exp: Date.now() + 1000 * 60 * 60 * 8,
         },
         this.sessionSecret
@@ -200,7 +200,7 @@ export class AuthTeamService {
           email: user.email,
           displayName: user.display_name,
           orgId,
-          orgRole: 'developer',
+          orgRole: createOrganization ? 'owner' : 'developer',
           preferredLang: resolveLanguage({ lang: user.preferred_lang ?? resolvedLang }),
         },
       };
@@ -265,9 +265,8 @@ export class AuthTeamService {
       const { rows } = await client.query(
         `SELECT id, email, display_name, password_hash, preferred_lang, org_id, org_role
            FROM auth_lookup_user_by_email($1)
-          WHERE ($2::uuid IS NULL OR org_id = $2::uuid)
-          LIMIT 1`,
-        [normalizedEmail, orgId]
+          ORDER BY org_id ASC`,
+        [normalizedEmail]
       );
 
       if (rows.length === 0 || !verifyPassword(password, rows[0].password_hash)) {
@@ -276,7 +275,12 @@ export class AuthTeamService {
         throw err;
       }
 
-      const row = rows[0];
+      const row = orgId ? rows.find((candidate) => candidate.org_id === orgId) : rows[0];
+      if (!row) {
+        const err = new Error(isEn ? 'User is not a member of this organization' : 'El usuario no pertenece a esta organización');
+        err.statusCode = 403;
+        throw err;
+      }
       const token = signSessionToken(
         {
           userId: row.id,

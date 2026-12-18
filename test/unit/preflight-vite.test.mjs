@@ -25,3 +25,10 @@ test('preflight: acepta un proyecto TypeScript con src/main.tsx y tsconfig', () 
   const report = engine.evaluate({ artifacts, target: 'web' });
   assert.equal(report.passed, true, JSON.stringify(report.findings));
 });
+
+test('preflight: un .jsx sin sintaxis JSX no exige vite.config', () => {
+  const artifacts = generateWebScaffold({ name: 'x', prompt: 'landing simple' }).filter((a) => a.path !== 'vite.config.js')
+    .map((a) => a.path === 'src/main.jsx' ? { ...a, content: 'console.log("sin jsx");' } : a);
+  const report = engine.evaluate({ artifacts, target: 'web' });
+  assert.equal(report.passed, true, JSON.stringify(report.findings));
+});

@@ -33,7 +33,8 @@ export class PreflightVerificationEngine {
       }
       if (!byPath.has('index.html')) findings.push({ id: 'missing-index', severity: 'high', message: 'Falta index.html.' });
       if (!['src/main.jsx', 'src/main.tsx', 'src/main.js', 'src/main.ts'].some((entry) => byPath.has(entry))) findings.push({ id: 'missing-entrypoint', severity: 'high', message: 'Falta el punto de entrada (src/main.jsx|tsx|js|ts).' });
-      const usesJsx = [...byPath.keys()].some((key) => /^src\/.+\.(?:jsx|tsx)$/.test(key));
+      // Solo exige el plugin si el contenido realmente usa sintaxis JSX (un .jsx sin JSX no lo necesita).
+      const usesJsx = [...byPath.entries()].some(([key, content]) => /^src\/.+\.(?:jsx|tsx)$/.test(key) && /(<[A-Za-z][\w.]*[\s/>]|<>|<\/>|\/\s*>)/.test(String(content ?? '')));
       const viteConfig = [...byPath.entries()].find(([key]) => /^vite\.config\.(?:js|mjs|ts)$/.test(key));
       if (usesJsx && !/@vitejs\/plugin-(?:react|react-swc)/.test(String(viteConfig?.[1] ?? ''))) findings.push({ id: 'missing-vite-react-config', severity: 'medium', path: 'vite.config.js', message: 'Sin vite.config con @vitejs/plugin-react, vite build no compila JSX/TSX.' });
     }

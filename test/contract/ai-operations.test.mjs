@@ -101,11 +101,11 @@ test('contrato: workspace assist envía contexto al Gateway y devuelve routing',
   let received;
   const orchestrator = {
     route() {
-      return { provider: 'anthropic', model: 'claude-test', estimatedCostUsd: 0.02 };
+      return { provider: 'anthropic', model: 'claude-test', estimatedCostUsd: 0.01 };
     },
     async execute(request) {
       received = request;
-      return { operationId: request.operationId, provider: 'anthropic', model: 'claude-test', text: 'revisión simulada', usage: { inputTokens: 21, outputTokens: 9, estimatedCostUsd: 0.02 }, routing: { selectionMode: 'automatic', complexity: 'medium', fallbackUsed: true, selectedProvider: 'anthropic' } };
+      return { operationId: request.operationId, provider: 'anthropic', model: 'claude-test', text: 'revisión simulada', usage: { inputTokens: 21, outputTokens: 9, estimatedCostUsd: 0.01 }, routing: { selectionMode: 'automatic', complexity: 'medium', fallbackUsed: true, selectedProvider: 'anthropic' } };
     },
   };
   const server = createFullPlatformServer({ aiOrchestrator: orchestrator });

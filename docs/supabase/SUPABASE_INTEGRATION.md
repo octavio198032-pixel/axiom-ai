@@ -186,17 +186,20 @@ Con `gh` autenticado con un token fine-grained limitado a este repositorio y con
 
 ## 8. Revisión controlada de promoción a producción
 
-La promoción de la migración 006 queda preparada, pero **no se ha aplicado a `axiom-ai-prod`**. La revisión realizada el 2026-12-18 deja estas evidencias:
+La migración 006 se aplicó a `axiom-ai-prod` el 2026-12-18, pero la promoción queda **bloqueada y no aprobada** hasta completar la validación de seguridad de las migraciones anteriores. La revisión deja estas evidencias:
 
 | Control | Desarrollo (`axiom-ai-dev`) | Producción (`axiom-ai-prod`) | Evaluación |
 |---|---|---|---|
 | Estado del proyecto | `ACTIVE_HEALTHY` | `ACTIVE_HEALTHY` | PASS |
 | Motor PostgreSQL | 17.12 | 17.12 | Compatible |
 | Tablas públicas | 21, todas con RLS | 21, todas con RLS | Sin cambio de esquema |
-| Políticas objetivo | `organizations` y `users` usan subconsultas `SELECT` | Aún usan evaluación directa | Diferencia exacta esperada |
-| `auth_rls_initplan` | 0 | 2 avisos | La migración 006 debe eliminar los 2 de prod |
-| Aislamiento RLS | 31/31 PASS, con `ROLLBACK` | Validación histórica 28/28 PASS | Repetir 31/31 tras promoción |
-| Fixtures | 0 persistentes | 0 persistentes | PASS |
+| Políticas objetivo | `organizations` y `users` usan subconsultas `SELECT` | Usan subconsultas `SELECT` | PASS |
+| `auth_rls_initplan` | 0 | 0 avisos | PASS; permanecen solo avisos ya documentados |
+| Historial de migraciones | Incluye 005 y 006 | Incluye 001–004 y 006; falta 005 | BLOQUEADO |
+| Aislamiento RLS | 31/31 PASS, con `ROLLBACK` | La suite se detuvo en cross-tenant de `consume_budget_reservation` | No aprobado |
+| Fixtures | 0 persistentes | 0 persistentes tras el fallo | PASS |
+
+La causa del bloqueo es que `axiom-ai-prod` no contiene `005_budget_security_definer_org_context.sql`. La función `consume_budget_reservation` todavía devuelve `P0002 reservation not found` para un `p_org_id` de otro tenant, en vez de rechazar la discrepancia con `42501`. No se aplicó 005 automáticamente porque la autorización recibida cubría únicamente la migración 006.
 
 ### 8.1 Alcance y riesgo
 
@@ -204,15 +207,13 @@ La migración 006 solo hace `DROP POLICY`/`CREATE POLICY` sobre `p_organizations
 
 ### 8.2 Procedimiento aprobado para ejecutar posteriormente
 
-1. Crear un backup/punto de restauración verificable de `axiom-ai-prod` y registrar el identificador antes de cualquier DDL.
-2. Confirmar que `main` sigue sin modificarse y que se promueve exactamente el commit `a1339d0` o uno posterior revisado que contenga `006_rls_initplan_identity_policies.sql`.
-3. Ejecutar la migración 006 mediante un canal administrativo autorizado para Supabase gestionado. **No usar `scripts/migrate.mjs` con `axiom_backend`**, porque ese rol no es propietario de los objetos y el CD de producción sigue bloqueado por esa incompatibilidad.
-4. Verificar inmediatamente las dos definiciones en `pg_policies`, comprobando que `qual` y `with_check` contienen las subconsultas `SELECT` y que no se modificaron otras políticas.
-5. Ejecutar advisors de seguridad, rendimiento y salud. Criterio: ningún hallazgo de seguridad nuevo, desaparición de los dos `auth_rls_initplan` y permanencia documentada de los avisos intencionales de `org_members` y de los avisos informativos de índices.
-6. Ejecutar `supabase/tests/rls_isolation.sql` contra producción con el rol de aplicación, dentro de una transacción con `ROLLBACK`, y exigir **31/31 PASS**.
-7. Ejecutar las pruebas de integración `8/8`, contratos `18/18` y E2E `8/8`; el único salto permitido sigue siendo el caso que depende de Docker.
-8. Confirmar que no quedan fixtures (`organizations`, `users` y tablas de prueba en cero), que el trigger de auditoría sigue activo y que el rol runtime conserva `rolsuper=false` y `rolbypassrls=false`.
-9. Registrar el resultado y solo entonces considerar la migración promovida. La aplicación/runtime y CD Production permanecen separados de esta revisión.
+1. Obtener autorización separada para promover `005_budget_security_definer_org_context.sql`; no modificar 005 ni aplicar otra DDL sin esa autorización.
+2. Crear un backup/punto de restauración verificable de `axiom-ai-prod` y registrar el identificador antes de cualquier DDL.
+3. Ejecutar 005 mediante un canal administrativo autorizado para Supabase gestionado. **No usar `scripts/migrate.mjs` con `axiom_backend`**, porque ese rol no es propietario de los objetos y el CD de producción sigue bloqueado por esa incompatibilidad.
+4. Verificar la función `consume_budget_reservation` y las otras dos funciones de reservas, comprobando el rechazo cross-tenant con `42501`.
+5. Repetir advisors, la suite RLS completa `31/31 PASS`, integración `8/8`, contratos `18/18` y E2E `8/8`; el único salto permitido sigue siendo el caso que depende de Docker.
+6. Confirmar que no quedan fixtures (`organizations`, `users` y tablas de prueba en cero), que el trigger de auditoría sigue activo y que el rol runtime conserva `rolsuper=false` y `rolbypassrls=false`.
+7. Solo después de esos controles considerar aprobada la promoción de 005+006. La aplicación/runtime y CD Production permanecen separados de esta revisión.
 
 ### 8.3 Rollback preparado
 

@@ -48,6 +48,8 @@ Las migraciones están en `supabase/migrations/` y se aplicaron en orden con el 
 | 20261218144137 | `axiom_budget_reservation_lifecycle` | copia exacta de `db/migrations/20261218_budget_reservation_lifecycle.sql` | Columnas de ciclo de vida, constraint de ledger único por reserva y funciones `reserve_budget_lifecycle`, `consume_budget_reservation`, `release_budget_reservation`, `expire_budget_reservations` y `reconcile_orphaned_ai_operations` |
 | `axiom_supabase_grants_hardening` | `003_axiom_supabase_grants_hardening.sql` | adaptación de `db/roles.sql` + `db/grants.sql` | Crea `axiom_app` (NOLOGIN, NOINHERIT, sin SUPERUSER ni BYPASSRLS), revoca todo acceso del Data API, fija grants mínimos y añade `SET search_path` a las funciones auxiliares |
 | `axiom_supabase_data_api_closure` | `004_axiom_supabase_data_api_closure.sql` | nuevo | Re-concede `axiom_app` a `postgres` para que el migrador y el harness puedan hacer `SET LOCAL ROLE`, y retira `USAGE` sobre `public` a `anon`, `authenticated` y `service_role` |
+| `axiom_budget_security_definer_org_context` | `005_budget_security_definer_org_context.sql` | nuevo | Rechaza discrepancias cross-tenant entre `p_org_id` y `auth_current_org_id()` en las operaciones de reservas |
+| `axiom_rls_initplan_identity_policies` | `006_rls_initplan_identity_policies.sql` | nuevo | Evalúa una vez por consulta el contexto de identidad en las políticas de `organizations` y `users`; aplicada y validada en dev, pendiente de promoción a prod |
 
 ### Diferencias deliberadas respecto al despliegue autoalojado
 
@@ -182,7 +184,39 @@ Con `gh` autenticado con un token fine-grained limitado a este repositorio y con
 | Políticas permisivas múltiples en `org_members` | Baja | `p_org_members_isolation` y `p_org_members_self_login` representan dos caminos deliberados de lectura. Fusionarlas requiere una prueba específica del login y del aislamiento; no se modifica en esta fase. |
 | `postgres` y `service_role` tienen `BYPASSRLS` | Informativo | Roles administrados por Supabase; `axiom_app` no lo tiene y es el único rol que usa el backend. |
 
-## 8. Promoción posterior
+## 8. Revisión controlada de promoción a producción
+
+La promoción de la migración 006 queda preparada, pero **no se ha aplicado a `axiom-ai-prod`**. La revisión realizada el 2026-12-18 deja estas evidencias:
+
+| Control | Desarrollo (`axiom-ai-dev`) | Producción (`axiom-ai-prod`) | Evaluación |
+|---|---|---|---|
+| Estado del proyecto | `ACTIVE_HEALTHY` | `ACTIVE_HEALTHY` | PASS |
+| Motor PostgreSQL | 17.12 | 17.12 | Compatible |
+| Tablas públicas | 21, todas con RLS | 21, todas con RLS | Sin cambio de esquema |
+| Políticas objetivo | `organizations` y `users` usan subconsultas `SELECT` | Aún usan evaluación directa | Diferencia exacta esperada |
+| `auth_rls_initplan` | 0 | 2 avisos | La migración 006 debe eliminar los 2 de prod |
+| Aislamiento RLS | 31/31 PASS, con `ROLLBACK` | Validación histórica 28/28 PASS | Repetir 31/31 tras promoción |
+| Fixtures | 0 persistentes | 0 persistentes | PASS |
+
+### 8.1 Alcance y riesgo
+
+La migración 006 solo hace `DROP POLICY`/`CREATE POLICY` sobre `p_organizations_isolation` y `p_users_isolation`, sustituyendo llamadas directas a `auth_current_org_id()` y `current_setting()` por subconsultas `SELECT`. No modifica columnas, tablas, funciones, roles, grants, triggers, `WITH CHECK` ni la lógica de aislamiento. El riesgo funcional esperado es bajo, pero se mantiene la compuerta de seguridad porque cualquier cambio de política RLS debe validarse contra producción antes de declarar la promoción exitosa.
+
+### 8.2 Procedimiento aprobado para ejecutar posteriormente
+
+1. Crear un backup/punto de restauración verificable de `axiom-ai-prod` y registrar el identificador antes de cualquier DDL.
+2. Confirmar que `main` sigue sin modificarse y que se promueve exactamente el commit `a1339d0` o uno posterior revisado que contenga `006_rls_initplan_identity_policies.sql`.
+3. Ejecutar la migración 006 mediante un canal administrativo autorizado para Supabase gestionado. **No usar `scripts/migrate.mjs` con `axiom_backend`**, porque ese rol no es propietario de los objetos y el CD de producción sigue bloqueado por esa incompatibilidad.
+4. Verificar inmediatamente las dos definiciones en `pg_policies`, comprobando que `qual` y `with_check` contienen las subconsultas `SELECT` y que no se modificaron otras políticas.
+5. Ejecutar advisors de seguridad, rendimiento y salud. Criterio: ningún hallazgo de seguridad nuevo, desaparición de los dos `auth_rls_initplan` y permanencia documentada de los avisos intencionales de `org_members` y de los avisos informativos de índices.
+6. Ejecutar `supabase/tests/rls_isolation.sql` contra producción con el rol de aplicación, dentro de una transacción con `ROLLBACK`, y exigir **31/31 PASS**.
+7. Ejecutar las pruebas de integración `8/8`, contratos `18/18` y E2E `8/8`; el único salto permitido sigue siendo el caso que depende de Docker.
+8. Confirmar que no quedan fixtures (`organizations`, `users` y tablas de prueba en cero), que el trigger de auditoría sigue activo y que el rol runtime conserva `rolsuper=false` y `rolbypassrls=false`.
+9. Registrar el resultado y solo entonces considerar la migración promovida. La aplicación/runtime y CD Production permanecen separados de esta revisión.
+
+### 8.3 Rollback preparado
+
+Si cualquier verificación falla, detener la promoción y no cambiar el runtime. El rollback de la migración 006 consiste en restaurar las dos políticas a las definiciones previas de producción: quitar las subconsultas `SELECT` únicamente de `p_organizations_isolation` y `p_users_isolation`, manteniendo idénticos nombres, `USING`, `WITH CHECK` y el resto del esquema. Después se repiten los controles de políticas, advisors y aislamiento. Si el fallo implica más objetos o datos, restaurar el punto de backup y abrir una incidencia; no ejecutar un rollback improvisado ni modificar `005`.
 
 La creación y validación inicial de `axiom-ai-prod` ya está completada. Para el despliegue de la aplicación faltan únicamente los secretos del runtime y del workflow de GitHub; no se debe copiar la contraseña entre entornos.
 

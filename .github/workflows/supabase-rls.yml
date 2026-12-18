@@ -51,7 +51,16 @@ jobs:
           test -n "$URL" || { echo 'Falta el secreto SUPABASE_DEV_DATABASE_URL' >&2; exit 1; }
           test -n "$CA" || { echo 'Falta el secreto SUPABASE_DEV_CA_CERT' >&2; exit 1; }
           printf '%s\n' "$CA" > "$RUNNER_TEMP/supa-ca.crt"
-          echo "DATABASE_URL=${URL}&sslrootcert=$RUNNER_TEMP/supa-ca.crt" >> "$GITHUB_ENV"
+          grep -q -- 'BEGIN CERTIFICATE' "$RUNNER_TEMP/supa-ca.crt" || {
+            echo 'SUPABASE_DEV_CA_CERT no contiene un certificado PEM' >&2
+            exit 1
+          }
+          {
+            printf 'DATABASE_URL=%s\n' "$URL"
+            printf 'DB_SSL=true\n'
+            printf 'DB_SSL_REJECT_UNAUTHORIZED=true\n'
+            printf 'DB_SSL_ROOT_CERT=%s\n' "$RUNNER_TEMP/supa-ca.crt"
+          } >> "$GITHUB_ENV"
       - name: Comprobar que el rol no es privilegiado
         run: |
           set -euo pipefail

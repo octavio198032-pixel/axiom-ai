@@ -70,25 +70,60 @@ jobs:
           printf '%s\n' "$STAGING_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
 
+      - name: Validate staging deployment inputs
+        shell: bash
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_ENV_FILE: ${{ secrets.STAGING_ENV_FILE }}
+          STAGING_CA_CERT_FILE: ${{ secrets.STAGING_CA_CERT_FILE }}
+          STAGING_REGISTRY_USER: ${{ secrets.STAGING_REGISTRY_USER }}
+          STAGING_REGISTRY_TOKEN: ${{ secrets.STAGING_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          for value in STAGING_HOST STAGING_USER STAGING_ENV_FILE STAGING_CA_CERT_FILE STAGING_REGISTRY_USER STAGING_REGISTRY_TOKEN; do
+            test -n "${!value}" || { echo "Falta $value" >&2; exit 1; }
+          done
+          for path_value in STAGING_ENV_FILE STAGING_CA_CERT_FILE; do
+            [[ "${!path_value}" =~ ^[A-Za-z0-9._/-]+$ ]] || {
+              echo "$path_value contiene caracteres no permitidos" >&2
+              exit 1
+            }
+          done
+          for identifier in STAGING_HOST STAGING_USER STAGING_REGISTRY_USER; do
+            [[ "${!identifier}" =~ ^[A-Za-z0-9._:@/-]+$ ]] || {
+              echo "$identifier contiene caracteres no permitidos" >&2
+              exit 1
+            }
+          done
+
       - name: Deploy image to staging host
         shell: bash
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_USER: ${{ secrets.STAGING_USER }}
           STAGING_ENV_FILE: ${{ secrets.STAGING_ENV_FILE }}
+          STAGING_CA_CERT_FILE: ${{ secrets.STAGING_CA_CERT_FILE }}
           STAGING_REGISTRY_USER: ${{ secrets.STAGING_REGISTRY_USER }}
           STAGING_REGISTRY_TOKEN: ${{ secrets.STAGING_REGISTRY_TOKEN }}
           IMAGE: ${{ env.IMAGE_NAME }}:${{ steps.revision.outputs.sha }}
         run: |
           set -euo pipefail
-          for value in STAGING_HOST STAGING_USER STAGING_ENV_FILE STAGING_REGISTRY_USER STAGING_REGISTRY_TOKEN; do
-            test -n "${!value}" || { echo "Falta $value"; exit 1; }
-          done
           printf '%s' "$STAGING_REGISTRY_TOKEN" | ssh "$STAGING_USER@$STAGING_HOST" "docker login ghcr.io -u '$STAGING_REGISTRY_USER' --password-stdin"
+          ssh "$STAGING_USER@$STAGING_HOST" "test -r '$STAGING_ENV_FILE'"
+          ssh "$STAGING_USER@$STAGING_HOST" "test -r '$STAGING_CA_CERT_FILE'"
           ssh "$STAGING_USER@$STAGING_HOST" "docker pull '$IMAGE'"
           ssh "$STAGING_USER@$STAGING_HOST" "docker rm -f axiom-ai-staging >/dev/null 2>&1 || true"
-          ssh "$STAGING_USER@$STAGING_HOST" "docker run -d --name axiom-ai-staging --restart unless-stopped --env-file '$STAGING_ENV_FILE' -p 3000:3000 '$IMAGE'"
-          ssh "$STAGING_USER@$STAGING_HOST" "curl --fail --silent --show-error http://127.0.0.1:3000/health"
+          ssh "$STAGING_USER@$STAGING_HOST" "docker run -d --name axiom-ai-staging --restart unless-stopped --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop=ALL --security-opt=no-new-privileges --mount type=bind,src='$STAGING_CA_CERT_FILE',dst=/run/secrets/supabase-root-2021-ca.crt,readonly --env-file '$STAGING_ENV_FILE' -p 3000:3000 '$IMAGE'"
+          for attempt in $(seq 1 30); do
+            if ssh "$STAGING_USER@$STAGING_HOST" "curl --fail --silent --show-error http://127.0.0.1:3000/health"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'Healthcheck de staging agotó los reintentos' >&2
+          ssh "$STAGING_USER@$STAGING_HOST" "docker logs --tail 100 axiom-ai-staging" >&2 || true
+          exit 1
 
       - name: Deployment summary
         run: echo "Staging deployed from ${{ steps.revision.outputs.sha }}"

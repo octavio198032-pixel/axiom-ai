@@ -46,6 +46,7 @@ test('PostgreSQL RLS oculta organizaciones y proyectos de otro tenant y protege 
       client.release();
     }
   } finally {
+    await admin.query(`DROP OWNED BY ${role}`).catch(() => {});
     await admin.query(`DROP ROLE IF EXISTS ${role}`).catch(() => {});
     await admin.end();
   }

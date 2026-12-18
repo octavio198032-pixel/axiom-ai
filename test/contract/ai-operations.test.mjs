@@ -5,6 +5,9 @@ const UNIQ = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 function mockOrchestrator() {
   return {
+    route() {
+      return { provider: 'openai', model: 'gpt-test', estimatedCostUsd: 0.01 };
+    },
     async execute(request) {
       return {
         operationId: request.operationId,
@@ -97,6 +100,9 @@ test('contrato: organización obtiene presupuesto, proyectos, alertas y onboardi
 test('contrato: workspace assist envía contexto al Gateway y devuelve routing', async (t) => {
   let received;
   const orchestrator = {
+    route() {
+      return { provider: 'anthropic', model: 'claude-test', estimatedCostUsd: 0.02 };
+    },
     async execute(request) {
       received = request;
       return { operationId: request.operationId, provider: 'anthropic', model: 'claude-test', text: 'revisión simulada', usage: { inputTokens: 21, outputTokens: 9, estimatedCostUsd: 0.02 }, routing: { selectionMode: 'automatic', complexity: 'medium', fallbackUsed: true, selectedProvider: 'anthropic' } };

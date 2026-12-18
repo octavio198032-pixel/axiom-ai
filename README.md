@@ -89,6 +89,13 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `PORT`: puerto HTTP (por defecto 3000).
 - `SESSION_SECRET`: secreto HMAC. En producción es obligatorio y debe tener al menos 32 caracteres aleatorios.
 - `ALLOWED_ORIGINS`: lista separada por comas de orígenes web autorizados, por ejemplo `https://app.example.com`.
+- `DATABASE_URL`, `DB_SSL`, `DB_POOL_MAX`, `DB_IDLE_TIMEOUT_MS`: PostgreSQL (se aplica `db/schema.sql` + `db/grants.sql` con `npm run migrate`).
+- `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GOOGLE_AI_API_KEY`: habilitan el orquestador de chat IA (`/api/ai/operations`, agentes). Sin claves, las operaciones quedan bloqueadas de forma controlada.
+- `AXIOM_LLM_BASE_URL`, `AXIOM_LLM_API_KEY`, `AXIOM_LLM_MODEL` (+ `AXIOM_MODEL_*` por rol): proveedor OpenAI-compatible para el *coder gateway* que usan `generate-ai` y `repair-ai`. Sin ellos estas rutas responden 503 `LLM_NOT_CONFIGURED`.
+- `AXIOM_LLM_TIMEOUT_MS` (60000–600000, por defecto 120000): timeout de cada llamada al coder gateway.
+- `AXIOM_LLM_MAX_OUTPUT_TOKENS` (por defecto 16000 en generación y 8000 en reparación): límite de tokens de salida; si el proveedor trunca la respuesta se devuelve un error explícito.
+- `AXIOM_DOCKER_IMAGE`: habilita la ejecución aislada (`/execute`, `/cycle`). Sin runner, esas rutas responden 503 `awaiting_runner` y nunca simulan éxito.
+- `LOG_LEVEL=debug`: incluye stack traces en los logs de error (nunca en la respuesta HTTP).
 
 ## Endpoints principales
 

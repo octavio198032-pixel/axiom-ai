@@ -19,6 +19,7 @@ import { PostgresPlatformStore } from './services/persistence/postgres-platform-
 import { PostgresTaskRepository } from './services/db/repositories/task-repository.mjs';
 import { PostgresSnapshotRepository } from './services/db/repositories/snapshot-repository.mjs';
 import { PostgresLedgerRepository } from './services/db/repositories/ledger-repository.mjs';
+import { PostgresProposalRepository } from './services/db/repositories/proposal-repository.mjs';
 import { TaskGraph } from './src/modules/agent-orchestration/domain/task-graph.mjs';
 import { WorkflowStateMachine } from './src/modules/agent-orchestration/domain/workflow-state-machine.mjs';
 import { ProjectIntelligenceService } from './services/intelligence/project-intelligence.mjs';
@@ -116,6 +117,7 @@ export function createFullPlatformServer({
   dynamicAgentFactory = new DynamicAgentFactory(),
   taskEngine = null,
   taskRepository = null,
+  proposalRepository = null,
   sandboxAdapter = new SandboxAdapter(),
   previewRenderer = new PreviewRenderer(),
   repairAdvisor = new RepairAdvisor(),
@@ -135,6 +137,7 @@ export function createFullPlatformServer({
   taskRepository ??= pool ? new PostgresTaskRepository(pool) : null;
   snapshotService ??= pool ? new PostgresSnapshotRepository(pool) : new SnapshotBranchService();
   creditLedger ??= pool ? new PostgresLedgerRepository(pool) : new CreditLedgerService();
+  proposalRepository ??= pool ? new PostgresProposalRepository(pool) : null;
   async function getEngineTask(taskId, orgId) {
     const cached = taskEngine.get(taskId, orgId);
     if (cached || !taskRepository) return cached;
@@ -928,13 +931,13 @@ export function createFullPlatformServer({
         const project = await ensureProject(orgId, projectId, { name: body.name, repoUrl: body.repoUrl, owner: userId });
         const astGraph = buildProjectAstGraph(files);
         const sastReport = sastScanner.scanFiles(files, activeLang);
-        const snapshots = await snapshotService.seedInitialBranch(orgId, projectId, userId);
+        const snapshots = await snapshotService.seedInitialBranch(orgId, project.id, userId);
 
         const proposalId = crypto.randomUUID();
         const proposal = {
           id: proposalId,
           orgId,
-          projectId,
+          projectId: project.id,
           riskLevel: sastReport.passed ? 'medium' : 'high',
           plainExplanation: activeLang === 'en'
             ? `Analyzed ${files.length} files (${astGraph.nodeCount} AST nodes). Security score: ${sastReport.score}/100.`
@@ -947,7 +950,8 @@ export function createFullPlatformServer({
           estimatedCostUsd: 0.08,
           status: 'pending',
         };
-        proposalsStore.set(proposalId, proposal);
+        const storedProposal = proposalRepository ? await proposalRepository.create(proposal) : proposal;
+        if (!proposalRepository) proposalsStore.set(proposalId, proposal);
         project.lastAuditAt = new Date().toISOString();
         project.riskLevel = sastReport.passed ? 'low' : 'high';
         project.criticalFindings = sastReport.findings?.length ?? 0;
@@ -966,7 +970,7 @@ export function createFullPlatformServer({
         return sendJson(res, 200, {
           projectId,
           astGraph,
-          proposal,
+          proposal: storedProposal,
           snapshots,
           credits: await creditLedger.getSummary(orgId),
         }, req);
@@ -978,7 +982,9 @@ export function createFullPlatformServer({
         if (!['owner', 'admin', 'developer'].includes(orgRole)) {
           return sendJson(res, 403, { error: activeLang === 'en' ? 'Insufficient role to approve proposals' : 'Rol insuficiente para aprobar propuestas' }, req);
         }
-        const proposal = proposalsStore.get(approveMatch[1]);
+        const proposal = proposalRepository
+          ? await proposalRepository.get(orgId, approveMatch[1])
+          : proposalsStore.get(approveMatch[1]);
         if (!proposal || proposal.orgId !== orgId) {
           return sendJson(res, 404, { error: 'Propuesta no encontrada' }, req);
         }
@@ -990,7 +996,9 @@ export function createFullPlatformServer({
               : 'Bloqueado por Compuerta de Seguridad: corrige los hallazgos SAST antes de aplicar.',
           }, req);
         }
-        proposal.status = 'approved';
+        const approvedProposal = proposalRepository
+          ? await proposalRepository.approve(orgId, proposal.id, userId, proposal.revision)
+          : (proposal.status = 'approved', proposal);
         const branch = await snapshotService.forkBranch({
           orgId,
           projectId: proposal.projectId,
@@ -999,7 +1007,7 @@ export function createFullPlatformServer({
         });
         return sendJson(res, 200, {
           status: 'approved',
-          proposal,
+          proposal: approvedProposal,
           createdSnapshot: branch,
           prPreview: {
             branch: branch.branchName,

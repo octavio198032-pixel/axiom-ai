@@ -487,7 +487,9 @@ export function createFullPlatformServer({
       const engineExecuteMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/execute$/);
       if (engineTaskMatch && method === 'GET') {
         const task = await getEngineTask(engineTaskMatch[1], orgId);
-        return task ? sendJson(res, 200, { task, sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req) : sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+        if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
+        if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
+        return sendJson(res, 200, { task, sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req);
       }
 
       const previewMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/preview$/);
@@ -742,12 +744,15 @@ export function createFullPlatformServer({
         const persisted = platformStore ? await platformStore.getWorkflow(orgId, agentWorkflowMatch[1]) : null;
         const workflow = persisted ? hydrateWorkflow(persisted) : agentWorkflowsStore.get(`${orgId}:${agentWorkflowMatch[1]}`);
         if (!workflow) return sendJson(res, 404, { error: 'Workflow multiagente no encontrado' }, req);
+        if (workflow.createdBy !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre este workflow' }, req);
         return sendJson(res, 200, serializeAgentWorkflow(workflow), req);
       }
       if (agentWorkflowMatch && method === 'POST' && path === `/api/agent-workflows/${agentWorkflowMatch[1]}/run`) {
+        if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para ejecutar workflows multiagente' }, req);
         const persisted = platformStore ? await platformStore.getWorkflow(orgId, agentWorkflowMatch[1]) : null;
         const workflow = agentWorkflowsStore.get(`${orgId}:${agentWorkflowMatch[1]}`) ?? (persisted ? hydrateWorkflow(persisted) : null);
         if (!workflow) return sendJson(res, 404, { error: 'Workflow multiagente no encontrado' }, req);
+        if (workflow.createdBy !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre este workflow' }, req);
         if (workflow.mode === 'manual' && body.confirm !== true) return sendJson(res, 409, { error: 'El modo manual requiere confirmación explícita para ejecutar el workflow.' }, req);
         const result = await effectiveAgentOrchestrator.run(workflow);
         agentWorkflowsStore.set(`${orgId}:${workflow.id}`, result);

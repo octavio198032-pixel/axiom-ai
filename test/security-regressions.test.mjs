@@ -97,6 +97,8 @@ test('Engine: otro usuario no puede generar en una tarea ajena', async () => {
     const one = await login(ctx.api, `one-${UNIQ}-x.test@test.local`, 'Password123456!');
     const two = await login(ctx.api, `two-${UNIQ}-x.test@test.local`, 'Password123456!');
     const plan = await ctx.api('POST', '/api/engine/plan', { token: one, body: { prompt: 'crear una app de inventario react' } });
+    const read = await ctx.api('GET', `/api/engine/tasks/${plan.json.task.id}`, { token: two });
+    assert.equal(read.status, 403);
     const gen = await ctx.api('POST', `/api/engine/tasks/${plan.json.task.id}/generate`, { token: two, body: { name: 'x' } });
     assert.equal(gen.status, 403);
     const own = await ctx.api('POST', `/api/engine/tasks/${plan.json.task.id}/generate`, { token: one, body: { name: 'x' } });

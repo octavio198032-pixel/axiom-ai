@@ -42,6 +42,31 @@ CREATE TABLE IF NOT EXISTS projects (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Lookup de autenticación: el rol de aplicación no necesita SELECT directo sobre users.
+-- La función devuelve solo la identidad y la membresía solicitada por email.
+CREATE OR REPLACE FUNCTION auth_lookup_user_by_email(p_email TEXT)
+RETURNS TABLE (
+  id UUID,
+  email TEXT,
+  display_name TEXT,
+  password_hash TEXT,
+  preferred_lang TEXT,
+  org_id UUID,
+  org_role TEXT
+)
+LANGUAGE SQL
+SECURITY DEFINER
+SET search_path = public
+STABLE
+AS $$
+  SELECT u.id, u.email, u.display_name, u.password_hash, u.preferred_lang,
+         m.org_id, m.org_role
+    FROM users u
+    JOIN org_members m ON m.user_id = u.id
+   WHERE lower(u.email) = lower(p_email)
+   ORDER BY m.created_at ASC
+$$;
+
 CREATE TABLE IF NOT EXISTS project_participants (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,

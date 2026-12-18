@@ -263,13 +263,10 @@ export class AuthTeamService {
     const client = await this.pool.connect();
     try {
       const { rows } = await client.query(
-        `SELECT u.id, u.email, u.display_name, u.password_hash, u.preferred_lang,
-                m.org_id, m.org_role
-         FROM users u
-         JOIN org_members m ON m.user_id = u.id
-         WHERE LOWER(u.email) = $1
-           AND ($2::uuid IS NULL OR m.org_id = $2::uuid)
-         LIMIT 1`,
+        `SELECT id, email, display_name, password_hash, preferred_lang, org_id, org_role
+           FROM auth_lookup_user_by_email($1)
+          WHERE ($2::uuid IS NULL OR org_id = $2::uuid)
+          LIMIT 1`,
         [normalizedEmail, orgId]
       );
 

@@ -73,7 +73,7 @@ Las migraciones están en `supabase/migrations/` y se aplicaron en orden con el 
 
 ## 5. Pruebas de aislamiento (`supabase/tests/rls_isolation.sql`)
 
-El script se ejecuta como `postgres` en una única transacción que termina con `ROLLBACK`, por lo que no deja datos de prueba. Simula el backend con `SET LOCAL ROLE axiom_app` y fija `app.current_org_id` y `app.current_user_id`. Resultado esperado tras la migración 005: **31 de 31 aserciones PASS**.
+El script se ejecuta como `postgres` en una única transacción que termina con `ROLLBACK`, por lo que no deja datos de prueba. Simula el backend con `SET LOCAL ROLE axiom_app` y fija `app.current_org_id` y `app.current_user_id`. Resultado verificado en `axiom-ai-dev` tras las migraciones 005 y 006: **31 de 31 aserciones PASS**.
 
 | # | Prueba | Resultado |
 |---|---|---|

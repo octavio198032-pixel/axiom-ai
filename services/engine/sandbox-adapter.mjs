@@ -70,6 +70,17 @@ export class SandboxAdapter {
     return signature.length === expected.length && crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
   }
 
+  async cleanupWorkspace(root) {
+    try {
+      await fs.rm(root, { recursive: true, force: true });
+    } catch (error) {
+      const cleanupArgs = ['run', '--rm', '--pull=never', '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--user', '0:0', '--mount', `type=bind,src=${root},dst=/workspace`, '--workdir', '/workspace', this.image, 'sh', '-lc', 'rm -rf /workspace/* /workspace/.[!.]* /workspace/..?*'];
+      const cleanup = await runProcess(this.dockerBin, cleanupArgs, { timeoutMs: Math.min(this.timeoutMs, 30_000) });
+      if (cleanup.code !== 0 || cleanup.timedOut) throw error;
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }
+
   async execute({ taskId, artifacts, target = 'web' }) {
     const status = this.status();
     if (!status.executionEnabled) return { status: 'runner_unavailable', passed: false, buildExecuted: false, testsExecuted: false, reason: status.reason };
@@ -114,7 +125,7 @@ export class SandboxAdapter {
       const output = { status: result.timedOut ? 'timed_out' : passed ? 'passed' : 'failed', passed, buildExecuted: true, testsExecuted: hasTests && !result.timedOut, exitCode: result.code, timedOut: result.timedOut, logs: `${result.stdout}\n${result.stderr}`.trim().slice(-MAX_LOG_CHARS), manifest, limits: status.resourceLimits, network: 'none', containerImage: this.image, runId };
       return { ...output, executionEvidence: this.createEvidence({ runId, taskId, target, manifest, result: output, securityPassed: preflight.passed }) };
     } finally {
-      await fs.rm(root, { recursive: true, force: true });
+      await this.cleanupWorkspace(root);
     }
   }
 }

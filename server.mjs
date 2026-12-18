@@ -547,7 +547,10 @@ export function createFullPlatformServer({
         taskEngine.attachExecution(task.id, result);
         taskEngine.transition(task.id, result.passed === true ? 'execution_passed' : 'execution_failed', userId);
         await persistEngineTask(taskEngine.get(task.id, orgId));
-        return sendJson(res, 200, { task: await getEngineTask(task.id, orgId), execution: result, sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req);
+        const verifiedExecutionEvidence = result.executionEvidence && sandboxAdapter.verifyEvidence(result.executionEvidence)
+          ? result.executionEvidence
+          : null;
+        return sendJson(res, 200, { task: await getEngineTask(task.id, orgId), execution: { ...result, executionEvidence: verifiedExecutionEvidence }, sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req);
       }
 
       if (method === 'POST' && path === '/api/intelligence/scan') {

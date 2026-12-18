@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { PreflightVerificationEngine } from '../verification/verification-engine.mjs';
 
 const SAFE_PATH = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._/-]+$/;
 const MAX_FILES = 500;
@@ -24,7 +25,7 @@ function runProcess(command, args, { timeoutMs, maxOutput = MAX_LOG_CHARS } = {}
 
 /** Docker runner: closed by default; executes only in a network-isolated, resource-limited container. */
 export class SandboxAdapter {
-  constructor({ image = process.env.AXIOM_DOCKER_IMAGE || null, dockerBin = process.env.DOCKER_BIN || 'docker', timeoutMs = 180_000, memory = '768m', cpus = '1', pidsLimit = 128, executor = null } = {}) {
+  constructor({ image = process.env.AXIOM_DOCKER_IMAGE || null, dockerBin = process.env.DOCKER_BIN || 'docker', timeoutMs = 180_000, memory = '768m', cpus = '1', pidsLimit = 128, executor = null, evidenceSecret = process.env.SESSION_SECRET || 'sandbox-evidence-development-secret' } = {}) {
     this.image = image;
     this.dockerBin = dockerBin;
     this.timeoutMs = Math.min(Math.max(Number(timeoutMs) || 180_000, 5_000), 600_000);
@@ -32,6 +33,8 @@ export class SandboxAdapter {
     this.cpus = cpus;
     this.pidsLimit = pidsLimit;
     this.executor = executor;
+    this.evidenceSecret = evidenceSecret;
+    this.preflight = new PreflightVerificationEngine();
   }
   status() {
     const validImage = typeof this.image === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/:@-]{2,200}$/.test(this.image);
@@ -41,6 +44,32 @@ export class SandboxAdapter {
     if (!Array.isArray(artifacts) || artifacts.length === 0) throw new Error('No hay artefactos para preparar');
     return { workspaceId: `ws-${taskId}`, taskId, artifactCount: artifacts.length, state: 'prepared', executionStarted: false, notice: 'Workspace lógico preparado. La ejecución requiere preflight y runner aislado.' };
   }
+  createEvidence({ runId, taskId, target, manifest, result, securityPassed }) {
+    const evidence = {
+      source: 'axiom-sandbox-runner',
+      verified: true,
+      runId,
+      taskId,
+      target,
+      manifest,
+      build: { passed: result.buildExecuted === true && result.passed === true, executed: result.buildExecuted === true },
+      tests: { passed: result.testsExecuted === true && result.passed === true, executed: result.testsExecuted === true },
+      security: { passed: securityPassed === true, executed: true },
+      exitCode: result.exitCode ?? null,
+      timedOut: result.timedOut === true,
+      completedAt: new Date().toISOString(),
+    };
+    const signature = crypto.createHmac('sha256', this.evidenceSecret).update(JSON.stringify(evidence)).digest('hex');
+    return { ...evidence, signature };
+  }
+
+  verifyEvidence(evidence) {
+    if (!evidence || evidence.source !== 'axiom-sandbox-runner' || evidence.verified !== true || typeof evidence.signature !== 'string') return false;
+    const { signature, ...unsigned } = evidence;
+    const expected = crypto.createHmac('sha256', this.evidenceSecret).update(JSON.stringify(unsigned)).digest('hex');
+    return signature.length === expected.length && crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+  }
+
   async execute({ taskId, artifacts, target = 'web' }) {
     const status = this.status();
     if (!status.executionEnabled) return { status: 'runner_unavailable', passed: false, buildExecuted: false, testsExecuted: false, reason: status.reason };
@@ -55,7 +84,13 @@ export class SandboxAdapter {
     }
     if (target !== 'web' && target !== 'commerce' && target !== 'booking' && target !== 'saas') throw new Error('Target sin runner habilitado');
     const manifest = artifacts.map(a => ({ path: a.path, sha256: crypto.createHash('sha256').update(a.content).digest('hex') }));
-    if (this.executor) return this.executor({ taskId, artifacts, target, limits: status.resourceLimits, manifest });
+    const preflight = this.preflight.evaluate({ artifacts, target });
+    if (!preflight.passed) return { status: 'preflight_failed', passed: false, buildExecuted: false, testsExecuted: false, manifest, preflight, limits: status.resourceLimits, network: 'none' };
+    const runId = crypto.randomUUID();
+    if (this.executor) {
+      const result = await this.executor({ taskId, artifacts, target, limits: status.resourceLimits, manifest });
+      return { ...result, runId, manifest, limits: status.resourceLimits, network: 'none', executionEvidence: this.createEvidence({ runId, taskId, target, manifest, result, securityPassed: preflight.passed }) };
+    }
 
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'axiom-run-'));
     try {
@@ -76,7 +111,8 @@ export class SandboxAdapter {
       const args = ['run', '--rm', '--pull=never', '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit', String(this.pidsLimit), '--memory', this.memory, '--cpus', String(this.cpus), '--user', '10001:10001', '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m', '--tmpfs', '/home/node:rw,noexec,nosuid,size=32m', '--mount', `type=bind,src=${root},dst=/workspace,rw`, '--workdir', '/workspace', this.image, 'sh', '-lc', script];
       const result = await runProcess(this.dockerBin, args, { timeoutMs: this.timeoutMs });
       const passed = result.code === 0 && !result.timedOut;
-      return { status: result.timedOut ? 'timed_out' : passed ? 'passed' : 'failed', passed, buildExecuted: true, testsExecuted: hasTests && !result.timedOut, exitCode: result.code, timedOut: result.timedOut, logs: `${result.stdout}\n${result.stderr}`.trim().slice(-MAX_LOG_CHARS), manifest, limits: status.resourceLimits, network: 'none', containerImage: this.image };
+      const output = { status: result.timedOut ? 'timed_out' : passed ? 'passed' : 'failed', passed, buildExecuted: true, testsExecuted: hasTests && !result.timedOut, exitCode: result.code, timedOut: result.timedOut, logs: `${result.stdout}\n${result.stderr}`.trim().slice(-MAX_LOG_CHARS), manifest, limits: status.resourceLimits, network: 'none', containerImage: this.image, runId };
+      return { ...output, executionEvidence: this.createEvidence({ runId, taskId, target, manifest, result: output, securityPassed: preflight.passed }) };
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

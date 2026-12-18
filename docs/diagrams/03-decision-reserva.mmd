@@ -1,0 +1,23 @@
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#EAEFEB','primaryBorderColor':'#1F425A','primaryTextColor':'#1C2326','lineColor':'#1F425A','textColor':'#1C2326','background':'#F4F7F6','actorBkg':'#EAEFEB','actorBorder':'#1F425A','actorTextColor':'#1C2326','actorLineColor':'#4A5B63','signalColor':'#1C2326','signalTextColor':'#1C2326','labelBoxBkgColor':'#EAEFEB','labelBoxBorderColor':'#1F425A','labelTextColor':'#1C2326','loopTextColor':'#1C2326','noteBkgColor':'#EAEFEB','noteBorderColor':'#1F425A','noteTextColor':'#1C2326','activationBkgColor':'#D1D8D6','sequenceNumberColor':'#F4F7F6','attributeBackgroundColorOdd':'#F4F7F6','attributeBackgroundColorEven':'#EAEFEB','clusterBkg':'#F4F7F6','clusterBorder':'#D1D8D6','edgeLabelBackground':'#F4F7F6'}}}%%
+%% Decisión de reserva atómica dentro de PostgreSQL
+flowchart TD
+  classDef ok fill:#EAEFEB,stroke:#1F425A,color:#1C2326
+  classDef deny fill:#D16A30,stroke:#D16A30,color:#1C2326
+  classDef step fill:#1F425A,stroke:#1F425A,color:#F4F7F6
+
+  A(["Solicitud de reserva<br/>org_id, operation_id, amount, ttl"]):::step
+  A --> B{"Monto positivo<br/>y TTL en rango"}:::step
+  B -- No --> X1["422 invalid_amount / invalid_ttl"]:::deny
+  B -- Sí --> C["BEGIN + set_config app.current_org_id<br/>SELECT ... FROM budgets FOR UPDATE"]:::step
+  C --> D{"¿Existe presupuesto<br/>de la organización?"}:::step
+  D -- No --> X2["402 budget_missing"]:::deny
+  D -- Sí --> E{"amount <=<br/>max_operation_cost_usd"}:::step
+  E -- No --> X3["402 operation_limit"]:::deny
+  E -- Sí --> F["consumed_dia = SUM(ledger hoy)<br/>reservado_dia = SUM(reservas activas hoy)<br/>mes igual"]:::step
+  F --> H{"¿Excede el día o el mes?<br/>diario: consumed + reservado + amount<br/>>= daily_budget_usd<br/>mensual: mismo cálculo del mes"}:::step
+  H -- "Día" --> X4["402 daily_limit"]:::deny
+  H -- "Mes" --> X5["402 monthly_limit"]:::deny
+  H -- No --> I["INSERT budget_reservations<br/>ON CONFLICT (org_id, operation_id) DO NOTHING"]:::step
+  I --> J{"¿Se insertó<br/>la fila?"}:::step
+  J -- No --> X6["409 already_reserved<br/>devuelve la reserva existente"]:::deny
+  J -- Sí --> K["COMMIT: reserved<br/>expires_at = now() + ttl"]:::ok

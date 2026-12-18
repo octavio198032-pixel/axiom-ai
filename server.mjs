@@ -16,6 +16,7 @@ import { RateLimiter } from './src/shared/security/rate-limiter.mjs';
 import { AIAdministrator, CapabilityDiscoveryManager, createAIOrchestrator } from './src/modules/ai-orchestration/index.mjs';
 import { AgentOrchestrator } from './src/modules/agent-orchestration/index.mjs';
 import { PostgresPlatformStore } from './services/persistence/postgres-platform-store.mjs';
+import { PostgresBudgetRepository } from './services/persistence/postgres-budget-repository.mjs';
 import { PostgresTaskRepository } from './services/db/repositories/task-repository.mjs';
 import { PostgresSnapshotRepository } from './services/db/repositories/snapshot-repository.mjs';
 import { PostgresLedgerRepository } from './services/db/repositories/ledger-repository.mjs';
@@ -37,6 +38,7 @@ import { RepairAdvisor } from './services/repair/repair-advisor.mjs';
 import { ModelRouter } from './services/agents/model-router.mjs';
 import { LLMGateway } from './services/agents/llm-gateway.mjs';
 import { GenerationPipeline } from './services/generation/generation-pipeline.mjs';
+import { assertBudgetPolicy, BudgetDeniedError, BudgetValidationError } from './src/modules/budget/index.mjs';
 
 const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
 const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'dist');
@@ -68,8 +70,10 @@ function publicHttpError(error, lang = 'es') {
   if (error?.statusCode === 403) return lang === 'en' ? 'You do not have permission for this action.' : 'No tienes permisos para realizar esta acción.';
   if (error?.statusCode === 404) return lang === 'en' ? 'Resource not found.' : 'Recurso no encontrado.';
   if (error?.statusCode === 409) return lang === 'en' ? 'The operation cannot be performed in its current state.' : 'La operación no puede ejecutarse en su estado actual.';
+  if (error?.statusCode === 402) return lang === 'en' ? 'The operation exceeds the available budget.' : 'La operación supera el presupuesto disponible.';
   if (error?.statusCode === 422) return lang === 'en' ? 'The request contains invalid data.' : 'La solicitud contiene datos inválidos.';
   if (error?.statusCode === 429) return lang === 'en' ? 'Too many requests. Try again shortly.' : 'Demasiadas solicitudes. Intenta nuevamente en unos momentos.';
+  if (error?.statusCode === 503) return lang === 'en' ? 'The durable budget state could not be confirmed.' : 'No se pudo confirmar el estado durable del presupuesto.';
   return lang === 'en' ? 'The operation could not be completed.' : 'No se pudo completar la operación.';
 }
 
@@ -100,6 +104,7 @@ export function createFullPlatformServer({
   pool = createDatabasePool(),
   authTeamService = null,
   platformStore = pool ? new PostgresPlatformStore(pool) : null,
+  budgetRepository = pool ? new PostgresBudgetRepository(pool) : null,
   sastScanner = new SastScannerService(),
   snapshotService = null,
   creditLedger = null,
@@ -207,6 +212,70 @@ export function createFullPlatformServer({
       });
     }
     return budgetsStore.get(orgId);
+  }
+
+  function budgetPolicyInput(budget) {
+    return {
+      dailyBudgetUsd: String(budget.dailyBudgetUsd),
+      monthlyBudgetUsd: String(budget.monthlyBudgetUsd),
+      maxOperationCostUsd: String(budget.maxOperationCostUsd),
+      requireApprovalAboveUsd: String(budget.requireApprovalAboveUsd),
+      allowedProviders: budget.allowedProviders ?? [],
+      blockedModels: budget.blockedModels ?? [],
+    };
+  }
+
+  async function reserveOperationBudget({ orgId, operationId, operationRequest, budget, approved = false, ttlSeconds = 900 }) {
+    if (!budgetRepository) return { reservation: null, route: null };
+    const route = aiOrchestrator.route(operationRequest);
+    const estimated = Math.max(Number(route.estimatedCostUsd ?? 0), Number(operationRequest.maxCostUsd ?? 0), 0.000001);
+    const policy = assertBudgetPolicy({
+      policy: budgetPolicyInput(budget),
+      amountUsd: estimated.toFixed(6),
+      provider: route.provider,
+      model: route.model,
+      approved,
+      ttlSeconds,
+    });
+    const reservation = await budgetRepository.reserveBudget(orgId, {
+      reservationId: crypto.randomUUID(),
+      operationId,
+      amountUsd: policy.amountUsd,
+      ttlSeconds: policy.ttlSeconds,
+      metadata: { provider: route.provider, model: route.model, estimatedCostUsd: policy.amountUsd },
+    });
+    if (!reservation?.reserved) throw new BudgetDeniedError(reservation?.reason ?? 'budget_unavailable', reservation);
+    return { reservation, route };
+  }
+
+  async function settleOperationBudget({ orgId, reservation, operationId, result }) {
+    if (!budgetRepository || !reservation) return null;
+    const settled = await budgetRepository.consumeReservation(orgId, {
+      reservationId: reservation.reservationId,
+      operationId,
+      actualCostUsd: String(result.usage?.estimatedCostUsd ?? '0'),
+      tokensUsed: Number(result.usage?.inputTokens ?? 0) + Number(result.usage?.outputTokens ?? 0),
+      provider: result.provider ?? 'unknown',
+      model: result.model ?? 'unknown',
+    });
+    if (settled.status !== 'consumed') {
+      const error = new Error('No se pudo confirmar la liquidación durable del presupuesto.');
+      error.statusCode = 503;
+      error.code = 'BUDGET_SETTLEMENT_UNCONFIRMED';
+      throw error;
+    }
+    return settled;
+  }
+
+  async function releaseOperationBudget({ orgId, reservation, reason }) {
+    if (!budgetRepository || !reservation) return null;
+    try {
+      return await budgetRepository.releaseReservation(orgId, { reservationId: reservation.reservationId, reason });
+    } catch (error) {
+      error.statusCode = 503;
+      error.code = 'BUDGET_RELEASE_UNCONFIRMED';
+      throw error;
+    }
   }
 
   function addAuditEvent(orgId, event) {
@@ -693,6 +762,31 @@ export function createFullPlatformServer({
           proposal: body.proposal ?? null,
         };
         const operationId = crypto.randomUUID();
+        const operationRequest = {
+          task: `workspace_${action}`,
+          prompt: `${actionPrompts[action]}\n\nContexto estructurado del workspace:\n${JSON.stringify(context)}\n\nUsa únicamente los archivos siguientes como fuente técnica.`,
+          files,
+          projectId: project.id,
+          maxCostUsd: requestedBudget,
+          requiredCapabilities: ['code-analysis'],
+        };
+        let budgetReservation;
+        try {
+          ({ reservation: budgetReservation } = await reserveOperationBudget({
+            orgId,
+            operationId,
+            operationRequest,
+            budget,
+            approved: body.approved === true,
+            ttlSeconds: body.reservationTtlSeconds ?? 900,
+          }));
+        } catch (error) {
+          return sendJson(res, error.statusCode ?? 503, {
+            error: publicHttpError(error, activeLang),
+            code: error.code ?? 'BUDGET_RESERVATION_FAILED',
+            reason: error.reason ?? error.details?.reason ?? null,
+          }, req);
+        }
         const operation = { operationId, orgId, userId, projectId: project.id, task: `workspace_${action}`, action, status: 'running', createdAt: new Date().toISOString() };
         aiOperationsStore.set(operationId, operation);
         if (platformStore) await platformStore.createOperation(operation);
@@ -708,6 +802,7 @@ export function createFullPlatformServer({
             requiredCapabilities: ['code-analysis'],
           });
           const safeResult = publicAIResult(result);
+          await settleOperationBudget({ orgId, reservation: budgetReservation, operationId, result: safeResult });
           const completed = { ...operation, ...safeResult, status: 'completed', completedAt: new Date().toISOString(), context: { action, projectId: project.id } };
           aiOperationsStore.set(operationId, completed);
           if (platformStore) await platformStore.updateOperation(completed);
@@ -719,6 +814,7 @@ export function createFullPlatformServer({
           const failed = { ...operation, status: 'failed', errorCode: 'AI_OPERATION_UNAVAILABLE', failedAt: new Date().toISOString() };
           aiOperationsStore.set(operationId, failed);
           if (platformStore) await platformStore.updateOperation(failed);
+          await releaseOperationBudget({ orgId, reservation: budgetReservation, reason: error.code ?? 'provider_failed' }).catch(() => {});
           addAuditEvent(orgId, { actorUserId: userId, action: 'workspace.ai.failed', resourceId: operationId, projectId: project.id, metadata: { workspaceAction: action, provider: error.provider ?? null, retryable: Boolean(error.retryable) } });
           await addNotification(orgId, { type: 'ai_failure', severity: 'warning', title: 'La asistencia AI no pudo completarse', message: 'La operación no pudo completarse. Intenta nuevamente.' });
           return sendJson(res, error.statusCode ?? 502, { ...failed, error: publicAIError(error, activeLang), retryable: Boolean(error.retryable) }, req);
@@ -740,6 +836,23 @@ export function createFullPlatformServer({
           return sendJson(res, 422, { error: activeLang === 'en' ? 'messages or files are required' : 'Se requiere messages o files' }, req);
         }
         const operationId = crypto.randomUUID();
+        let budgetReservation;
+        try {
+          ({ reservation: budgetReservation } = await reserveOperationBudget({
+            orgId,
+            operationId,
+            operationRequest: { ...body, operationId, ...(files ? { files } : {}) },
+            budget,
+            approved: body.approved === true,
+            ttlSeconds: body.reservationTtlSeconds ?? 900,
+          }));
+        } catch (error) {
+          return sendJson(res, error.statusCode ?? 503, {
+            error: publicHttpError(error, activeLang),
+            code: error.code ?? 'BUDGET_RESERVATION_FAILED',
+            reason: error.reason ?? error.details?.reason ?? null,
+          }, req);
+        }
         const operation = {
           operationId,
           orgId,
@@ -759,6 +872,7 @@ export function createFullPlatformServer({
             ...(files ? { files } : {}),
           });
           const safeResult = publicAIResult(result);
+          await settleOperationBudget({ orgId, reservation: budgetReservation, operationId, result: safeResult });
           const completed = { ...operation, ...safeResult, status: 'completed', completedAt: new Date().toISOString() };
           aiOperationsStore.set(operationId, completed);
           if (platformStore) await platformStore.updateOperation(completed);
@@ -771,6 +885,7 @@ export function createFullPlatformServer({
           const failed = { ...operation, status: 'failed', errorCode: 'AI_OPERATION_UNAVAILABLE', failedAt: new Date().toISOString() };
           aiOperationsStore.set(operationId, failed);
           if (platformStore) await platformStore.updateOperation(failed);
+          await releaseOperationBudget({ orgId, reservation: budgetReservation, reason: error.code ?? 'provider_failed' }).catch(() => {});
           addAuditEvent(orgId, { actorUserId: userId, action: 'ai.operation.failed', resourceId: operationId, projectId: selectedProject.id, metadata: { provider: error.provider ?? null, retryable: Boolean(error.retryable) } });
           await addNotification(orgId, { type: 'ai_failure', severity: 'warning', title: 'La operación AI no pudo completarse', message: 'La operación no pudo completarse. Intenta nuevamente.' });
           return sendJson(res, error.statusCode ?? 502, { ...failed, error: publicAIError(error, activeLang), retryable: Boolean(error.retryable) }, req);
@@ -788,6 +903,16 @@ export function createFullPlatformServer({
         const projectFilter = url.searchParams.get('projectId');
         const userFilter = url.searchParams.get('userId');
         const budget = await getBudget(orgId);
+        let durableUsage = null;
+        if (budgetRepository) {
+          try {
+            durableUsage = await budgetRepository.getBudgetUsage(orgId, { from, to });
+          } catch (error) {
+            error.statusCode = 503;
+            error.code = 'BUDGET_USAGE_UNAVAILABLE';
+            throw error;
+          }
+        }
         const storedOperations = platformStore
           ? await platformStore.listOperations(orgId, { provider: providerFilter, projectId: projectFilter, userId: userFilter, limit: 500 })
           : [...aiOperationsStore.values()];
@@ -845,6 +970,12 @@ export function createFullPlatformServer({
           recentOperations,
           filters: { from, to, provider: providerFilter, projectId: projectFilter, userId: userFilter },
           budget,
+          budgetUsage: durableUsage ?? {
+            reservedUsd: '0',
+            consumedUsd: estimatedCostUsd.toFixed(6),
+            releasedUsd: '0',
+            expiredCount: 0,
+          },
           budgetUtilization: {
             monthlyPercent: Number(((estimatedCostUsd / budget.monthlyBudgetUsd) * 100).toFixed(2)),
             dailyPercent: Number(((estimatedCostUsd / budget.dailyBudgetUsd) * 100).toFixed(2)),

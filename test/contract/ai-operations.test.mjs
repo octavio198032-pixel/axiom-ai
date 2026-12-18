@@ -5,6 +5,9 @@ const UNIQ = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 function mockOrchestrator() {
   return {
+    route() {
+      return { provider: 'openai', model: 'gpt-test', estimatedCostUsd: 0.01 };
+    },
     async execute(request) {
       return {
         operationId: request.operationId,
@@ -97,9 +100,12 @@ test('contrato: organización obtiene presupuesto, proyectos, alertas y onboardi
 test('contrato: workspace assist envía contexto al Gateway y devuelve routing', async (t) => {
   let received;
   const orchestrator = {
+    route() {
+      return { provider: 'anthropic', model: 'claude-test', estimatedCostUsd: 0.01 };
+    },
     async execute(request) {
       received = request;
-      return { operationId: request.operationId, provider: 'anthropic', model: 'claude-test', text: 'revisión simulada', usage: { inputTokens: 21, outputTokens: 9, estimatedCostUsd: 0.02 }, routing: { selectionMode: 'automatic', complexity: 'medium', fallbackUsed: true, selectedProvider: 'anthropic' } };
+      return { operationId: request.operationId, provider: 'anthropic', model: 'claude-test', text: 'revisión simulada', usage: { inputTokens: 21, outputTokens: 9, estimatedCostUsd: 0.01 }, routing: { selectionMode: 'automatic', complexity: 'medium', fallbackUsed: true, selectedProvider: 'anthropic' } };
     },
   };
   const server = createFullPlatformServer({ aiOrchestrator: orchestrator });
@@ -109,7 +115,7 @@ test('contrato: workspace assist envía contexto al Gateway y devuelve routing',
   const baseUrl = `http://127.0.0.1:${port}`;
   const register = await fetch(`${baseUrl}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: `workspace-assist-${UNIQ}@test.local`, password: 'Password2026!', displayName: 'Workspace User' }) });
   const { token } = await register.json();
-  const response = await fetch(`${baseUrl}/api/workspace/assist`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'review_security', projectId: 'secure-project', files: [{ path: 'src/service.js', content: 'export const value = 1;' }], ast: { nodeCount: 4 }, sast: { findings: [{ rule: 'demo' }] } }) });
+  const response = await fetch(`${baseUrl}/api/workspace/assist`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'review_security', projectId: 'secure-project', maxCostUsd: 0.01, files: [{ path: 'src/service.js', content: 'export const value = 1;' }], ast: { nodeCount: 4 }, sast: { findings: [{ rule: 'demo' }] } }) });
   assert.equal(response.status, 200);
   const result = await response.json();
   assert.equal(result.action, 'review_security');
@@ -153,4 +159,51 @@ test('contrato: crea, ejecuta y consulta un workflow multiagente', async (t) => 
   const read = await fetch(`${baseUrl}/api/agent-workflows/${planned.id}`, { headers: { Authorization: `Bearer ${token}` } });
   assert.equal(read.status, 200);
   assert.equal((await read.json()).organizationId, planned.organizationId);
+});
+
+test('contrato: una reserva durable rechazada bloquea la llamada al proveedor', async (t) => {
+  let providerCalls = 0;
+  const orchestrator = {
+    route: () => ({ provider: 'openai', model: 'gpt-test', estimatedCostUsd: 0.01 }),
+    async execute() { providerCalls += 1; throw new Error('No debía invocarse'); },
+  };
+  const budgetRepository = { async reserveBudget() { return { reserved: false, reason: 'daily_limit' }; } };
+  const server = createFullPlatformServer({ aiOrchestrator: orchestrator, budgetRepository });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const register = await fetch(`http://127.0.0.1:${port}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: `budget-denied-${UNIQ}@test.local`, password: 'Password2026!', displayName: 'Budget User' }) });
+  const { token } = await register.json();
+  const response = await fetch(`http://127.0.0.1:${port}/api/ai/operations`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ task: 'blocked-operation', files: [{ path: 'src/a.js', content: 'export const a = 1;' }] }) });
+  assert.equal(response.status, 402);
+  assert.equal((await response.json()).reason, 'daily_limit');
+  assert.equal(providerCalls, 0);
+});
+
+test('contrato: una operación durable se reserva antes de ejecutar y se liquida al finalizar', async (t) => {
+  const calls = [];
+  const reservationId = '00000000-0000-4000-8000-000000000002';
+  const orchestrator = {
+    route: () => ({ provider: 'openai', model: 'gpt-test', estimatedCostUsd: 0.01 }),
+    async execute(request) { calls.push(`execute:${request.operationId}`); return { operationId: request.operationId, provider: 'openai', model: 'gpt-test', text: 'ok', usage: { inputTokens: 2, outputTokens: 3, estimatedCostUsd: 0.01 }, routing: { fallbackUsed: false } }; },
+  };
+  const budgetRepository = {
+    async reserveBudget(orgId, input) { calls.push(`reserve:${input.operationId}`); return { reserved: true, reservationId, operationId: input.operationId, amountUsd: input.amountUsd }; },
+    async consumeReservation(orgId, input) { calls.push(`consume:${input.operationId}`); return { status: 'consumed', actualCostUsd: '0.01', releasedAmountUsd: '0', ledgerId: '00000000-0000-4000-8000-000000000003' }; },
+    async getBudgetUsage() { return { reservedUsd: '0', consumedUsd: '0.01', releasedUsd: '0', expiredCount: 0 }; },
+  };
+  const server = createFullPlatformServer({ aiOrchestrator: orchestrator, budgetRepository });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const register = await fetch(`http://127.0.0.1:${port}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: `budget-success-${UNIQ}@test.local`, password: 'Password2026!', displayName: 'Budget User' }) });
+  const { token } = await register.json();
+  const response = await fetch(`http://127.0.0.1:${port}/api/ai/operations`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ task: 'durable-operation', files: [{ path: 'src/a.js', content: 'export const a = 1;' }] }) });
+  assert.equal(response.status, 200);
+  assert.equal(calls[0].startsWith('reserve:'), true);
+  assert.equal(calls[1].startsWith('execute:'), true);
+  assert.equal(calls[2].startsWith('consume:'), true);
+  const usage = await fetch(`http://127.0.0.1:${port}/api/ai/usage`, { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(usage.status, 200);
+  assert.deepEqual((await usage.json()).budgetUsage, { reservedUsd: '0', consumedUsd: '0.01', releasedUsd: '0', expiredCount: 0 });
 });

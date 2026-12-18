@@ -1,0 +1,75 @@
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#EAEFEB','primaryBorderColor':'#1F425A','primaryTextColor':'#1C2326','lineColor':'#1F425A','textColor':'#1C2326','background':'#F4F7F6','actorBkg':'#EAEFEB','actorBorder':'#1F425A','actorTextColor':'#1C2326','actorLineColor':'#4A5B63','signalColor':'#1C2326','signalTextColor':'#1C2326','labelBoxBkgColor':'#EAEFEB','labelBoxBorderColor':'#1F425A','labelTextColor':'#1C2326','loopTextColor':'#1C2326','noteBkgColor':'#EAEFEB','noteBorderColor':'#1F425A','noteTextColor':'#1C2326','activationBkgColor':'#D1D8D6','sequenceNumberColor':'#F4F7F6','attributeBackgroundColorOdd':'#F4F7F6','attributeBackgroundColorEven':'#EAEFEB','clusterBkg':'#F4F7F6','clusterBorder':'#D1D8D6','edgeLabelBackground':'#F4F7F6'}}}%%
+%% Arquitectura del módulo de reserva y control durable de presupuesto
+flowchart TB
+  classDef client fill:#EAEFEB,stroke:#1F425A,color:#1C2326
+  classDef edge fill:#1F425A,stroke:#1F425A,color:#F4F7F6
+  classDef app fill:#EAEFEB,stroke:#1F425A,color:#1C2326
+  classDef domain fill:#F4F7F6,stroke:#1F425A,color:#1C2326
+  classDef infra fill:#D1D8D6,stroke:#1F425A,color:#1C2326
+  classDef db fill:#1F425A,stroke:#1F425A,color:#F4F7F6
+  classDef worker fill:#D16A30,stroke:#D16A30,color:#1C2326
+  classDef external fill:#FFFFFF,stroke:#4A5B63,color:#1C2326
+
+  Client["Cliente web<br/>Panel de presupuesto y consumo"]:::client
+
+  subgraph EDGE["Autenticación y autorización"]
+    Auth["Sesión JWT + organización<br/>RBAC admin / developer"]:::edge
+  end
+
+  subgraph HTTP["API HTTP (server.mjs)"]
+    AI["Rutas de operaciones AI"]:::app
+    BudgetAPI["GET | PUT /api/ai/budget<br/>GET /api/ai/usage"]:::app
+  end
+
+  subgraph MODULE["Módulo de presupuesto"]
+    direction TB
+    Policy["BudgetPolicyService<br/>límites, proveedor, aprobación"]:::app
+    Reservation["BudgetReservationService<br/>reserve · consume · release · expire"]:::app
+    Recon["BudgetReconciliationService<br/>expiración y operaciones huérfanas"]:::app
+    Domain["Dominio<br/>money · budget-policy · reservation-state"]:::domain
+  end
+
+  subgraph REPO["Persistencia"]
+    Repo["PostgresBudgetRepository<br/>fachada dentro de PostgresPlatformStore"]:::infra
+    Pool["Pool pg con withOrganization<br/>BEGIN + set_config org + COMMIT"]:::infra
+  end
+
+  subgraph PG["PostgreSQL 16"]
+    direction TB
+    Budgets[("budgets")]:::db
+    Reservations[("budget_reservations")]:::db
+    Ledger[("credit_ledger")]:::db
+    Ops[("ai_operations")]:::db
+    Outbox[("event_outbox")]:::db
+    FN["Funciones SECURITY DEFINER<br/>reserve · consume · release · expire<br/>search_path fijo"]:::db
+  end
+
+  subgraph JOBS["Procesos durables"]
+    Scheduler["Scheduler<br/>cron o Event Engine"]:::worker
+    OutboxWorker["Publicador de outbox<br/>FOR UPDATE SKIP LOCKED"]:::worker
+  end
+
+  LLM["Proveedores LLM<br/>solo backend, sin claves en el cliente"]:::external
+
+  Client --> Auth --> AI
+  Client --> Auth --> BudgetAPI
+  AI --> Policy
+  BudgetAPI --> Reservation
+  AI --> Reservation
+  Policy --> Domain
+  Reservation --> Domain
+  Recon --> Domain
+  Reservation --> Repo
+  Recon --> Repo
+  Repo --> Pool
+  Pool --> FN
+  FN --> Budgets
+  FN --> Reservations
+  FN --> Ledger
+  FN --> Ops
+  FN --> Outbox
+  Scheduler --> Recon
+  Scheduler --> OutboxWorker
+  OutboxWorker --> Outbox
+  AI -->|"solo con reserva aprobada"| LLM
+  LLM -.->|"texto, tokens y costo real"| AI

@@ -69,7 +69,7 @@ Las migraciones están en `supabase/migrations/` y se aplicaron en orden con el 
 | Privilegios `EXECUTE` de funciones | Solo `axiom_app`; `PUBLIC`, `anon`, `authenticated` y `service_role` sin `EXECUTE` |
 | Atributos de `axiom_app` | `rolsuper=false`, `rolbypassrls=false`, `rolcreaterole=false`, `rolcanlogin=false`, `rolinherit=false` |
 | Advisors de seguridad | 0 hallazgos |
-| Advisors de rendimiento | Solo informativos (ver sección 7) |
+| Advisors de rendimiento | `auth_rls_initplan` corregido en dev; permanecen avisos sobre políticas múltiples y cobertura de FKs/índices (ver sección 7) |
 
 ## 5. Pruebas de aislamiento (`supabase/tests/rls_isolation.sql`)
 
@@ -176,8 +176,10 @@ Con `gh` autenticado con un token fine-grained limitado a este repositorio y con
 |---|---|---|
 | Las funciones `SECURITY DEFINER` reciben `p_org_id` como parámetro y se ejecutan con privilegios del propietario | Resuelto | La migración `005_budget_security_definer_org_context.sql` rechaza con `42501` cualquier discrepancia entre `p_org_id` y `auth_current_org_id()`. Validado en `axiom-ai-dev`: reserva válida y rechazo de `reserve`, `consume` y `release` cross-tenant. |
 | `expire_budget_reservations` y `reconcile_orphaned_ai_operations` operan sobre todas las organizaciones | Baja | Son tareas globales de mantenimiento invocadas por el backend o un job. |
-| RLS reevalúa `current_setting()` por fila en `organizations` y `users` (`auth_rls_initplan`) | Baja | Solo rendimiento a escala. Se resuelve envolviendo la llamada en `(select ...)`. |
-| 32 claves foráneas sin índice y 17 índices sin uso | Informativo | La BD está vacía, por lo que los índices "sin uso" son esperables. Revisar tras carga real. |
+| RLS reevalúa `current_setting()` por fila en `organizations` y `users` (`auth_rls_initplan`) | Resuelto | La migración `006_rls_initplan_identity_policies.sql` envuelve `auth_current_org_id()` y `current_setting()` en subconsultas. El advisor desapareció en `axiom-ai-dev`; las políticas conservan aislamiento y bootstrap. |
+| 32 claves foráneas sin índice | Informativo | No se añaden índices masivamente mientras la base esté vacía. Se priorizarán según consultas reales, cardinalidad y planes de ejecución. |
+| 11 índices sin uso | Informativo | No se eliminan: el proyecto aún no tiene carga representativa y el contador de `idx_scan` no demuestra que sean innecesarios. |
+| Políticas permisivas múltiples en `org_members` | Baja | `p_org_members_isolation` y `p_org_members_self_login` representan dos caminos deliberados de lectura. Fusionarlas requiere una prueba específica del login y del aislamiento; no se modifica en esta fase. |
 | `postgres` y `service_role` tienen `BYPASSRLS` | Informativo | Roles administrados por Supabase; `axiom_app` no lo tiene y es el único rol que usa el backend. |
 
 ## 8. Promoción posterior
@@ -186,4 +188,4 @@ La creación y validación inicial de `axiom-ai-prod` ya está completada. Para 
 
 Vercel no forma parte todavía de la cadena de despliegue de AXIOM. El equipo `octavio198032-pixel's projects` está disponible en plan Hobby, pero no existe un proyecto Vercel vinculado al repositorio. Antes de crear uno hay que decidir si Vercel alojará el frontend, el backend o ambos, y validar la compatibilidad del modelo de ejecución Node.js con las conexiones, sesiones y trabajos de AXIOM. El detalle se mantiene en `docs/platforms/PLATFORM_INTEGRATION.md`.
 
-Antes de promover conviene revisar los hallazgos residuales de rendimiento y completar la validación operativa del runtime; la validación de `p_org_id` en las funciones `SECURITY DEFINER` ya está corregida y probada en desarrollo.
+Antes de promover conviene revisar los avisos informativos de índices con carga representativa y completar la validación operativa del runtime; las optimizaciones de `p_org_id` y `auth_rls_initplan` ya están corregidas y probadas en desarrollo.

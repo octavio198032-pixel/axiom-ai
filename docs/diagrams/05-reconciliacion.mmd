@@ -1,0 +1,26 @@
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#EAEFEB','primaryBorderColor':'#1F425A','primaryTextColor':'#1C2326','lineColor':'#1F425A','textColor':'#1C2326','background':'#F4F7F6','actorBkg':'#EAEFEB','actorBorder':'#1F425A','actorTextColor':'#1C2326','actorLineColor':'#4A5B63','signalColor':'#1C2326','signalTextColor':'#1C2326','labelBoxBkgColor':'#EAEFEB','labelBoxBorderColor':'#1F425A','labelTextColor':'#1C2326','loopTextColor':'#1C2326','noteBkgColor':'#EAEFEB','noteBorderColor':'#1F425A','noteTextColor':'#1C2326','activationBkgColor':'#D1D8D6','sequenceNumberColor':'#F4F7F6','attributeBackgroundColorOdd':'#F4F7F6','attributeBackgroundColorEven':'#EAEFEB','clusterBkg':'#F4F7F6','clusterBorder':'#D1D8D6','edgeLabelBackground':'#F4F7F6'}}}%%
+%% Reconciliación tras fallos, reinicios y reservas vencidas
+flowchart LR
+  classDef step fill:#1F425A,stroke:#1F425A,color:#F4F7F6
+  classDef decision fill:#EAEFEB,stroke:#1F425A,color:#1C2326
+  classDef ok fill:#D1D8D6,stroke:#1F425A,color:#1C2326
+  classDef warn fill:#D16A30,stroke:#D16A30,color:#1C2326
+
+  S([Scheduler o cron<br/>cada N minutos]):::step
+  A["Seleccionar lote de reservas vencidas<br/>FOR UPDATE SKIP LOCKED<br/>LIMIT pequeño"]:::step
+  B["Marcar expired<br/>expired_at, motivo, outbox"]:::ok
+  C["Buscar ai_operations running<br/>sin update > timeout"]:::step
+  D{"¿El proveedor<br/>pudo iniciar?"}:::decision
+  E["Liberar reserva<br/>released"]:::ok
+  F["Estado de revisión<br/>no liberar automáticamente"]:::warn
+  G["Exceso sobre reserva<br/>costo real > amount"]:::warn
+  H["Marcar over_reservation<br/>y notificar a admin"]:::warn
+  O["Publicar outbox pendiente<br/>backoff exponencial + intentos"]:::step
+  M["Métricas y logs<br/>sin prompts ni secretos"]:::step
+
+  S --> A --> B --> O
+  S --> C --> D
+  D -- "No, nunca arrancó" --> E --> O
+  D -- "Sí o no se sabe" --> F --> O
+  S --> G --> H --> O
+  O --> M

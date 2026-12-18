@@ -1,0 +1,25 @@
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#EAEFEB','primaryBorderColor':'#1F425A','primaryTextColor':'#1C2326','lineColor':'#1F425A','textColor':'#1C2326','background':'#F4F7F6','actorBkg':'#EAEFEB','actorBorder':'#1F425A','actorTextColor':'#1C2326','actorLineColor':'#4A5B63','signalColor':'#1C2326','signalTextColor':'#1C2326','labelBoxBkgColor':'#EAEFEB','labelBoxBorderColor':'#1F425A','labelTextColor':'#1C2326','loopTextColor':'#1C2326','noteBkgColor':'#EAEFEB','noteBorderColor':'#1F425A','noteTextColor':'#1C2326','activationBkgColor':'#D1D8D6','sequenceNumberColor':'#F4F7F6','attributeBackgroundColorOdd':'#F4F7F6','attributeBackgroundColorEven':'#EAEFEB','clusterBkg':'#F4F7F6','clusterBorder':'#D1D8D6','edgeLabelBackground':'#F4F7F6'}}}%%
+%% Máquina de estados de budget_reservations
+stateDiagram-v2
+  direction LR
+  [*] --> reserved: reserve_budget (tx ok)
+  reserved --> consumed: consume_budget_reservation<br/>costo real registrado en ledger
+  reserved --> released: release_budget_reservation<br/>proveedor nunca inició
+  reserved --> expired: expire_budget_reservations<br/>TTL vencido por el worker
+  reserved --> reserved: consume / release repetido<br/>(idempotente, mismo resultado)
+  consumed --> [*]
+  released --> [*]
+  expired --> [*]
+
+  note right of reserved
+    Cuenta como saldo comprometido
+    del día y del mes.
+  end note
+  note right of consumed
+    Único estado con costo real
+    liquidado en credit_ledger.
+  end note
+  note right of expired
+    Un reintento con reserva vencida
+    pasa a revisión, no se libera solo.
+  end note

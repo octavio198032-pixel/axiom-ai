@@ -1,0 +1,51 @@
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#EAEFEB','primaryBorderColor':'#1F425A','primaryTextColor':'#1C2326','lineColor':'#1F425A','textColor':'#1C2326','background':'#F4F7F6','actorBkg':'#EAEFEB','actorBorder':'#1F425A','actorTextColor':'#1C2326','actorLineColor':'#4A5B63','signalColor':'#1C2326','signalTextColor':'#1C2326','labelBoxBkgColor':'#EAEFEB','labelBoxBorderColor':'#1F425A','labelTextColor':'#1C2326','loopTextColor':'#1C2326','noteBkgColor':'#EAEFEB','noteBorderColor':'#1F425A','noteTextColor':'#1C2326','activationBkgColor':'#D1D8D6','sequenceNumberColor':'#F4F7F6','attributeBackgroundColorOdd':'#F4F7F6','attributeBackgroundColorEven':'#EAEFEB','clusterBkg':'#F4F7F6','clusterBorder':'#D1D8D6','edgeLabelBackground':'#F4F7F6'}}}%%
+%% Modelo de datos del módulo de reserva (PostgreSQL 16, RLS forzada)
+erDiagram
+  organizations ||--|| budgets : "una política por org"
+  organizations ||--o{ budget_reservations : "reserva por org"
+  organizations ||--o{ ai_operations : "operación por org"
+  organizations ||--o{ credit_ledger : "consumo por org"
+  budget_reservations ||--o| ai_operations : "1 reserva por operation_id"
+  budget_reservations ||--o| credit_ledger : "reservation_id, único parcial"
+
+  budgets {
+    uuid org_id PK
+    numeric monthly_budget_usd
+    numeric daily_budget_usd
+    numeric max_operation_cost_usd
+    numeric require_approval_above_usd
+    jsonb allowed_providers
+    jsonb blocked_models
+  }
+  budget_reservations {
+    uuid id PK
+    uuid org_id FK
+    uuid operation_id UK
+    numeric amount_usd
+    text status
+    timestamptz expires_at
+    numeric actual_cost_usd
+    numeric released_amount_usd
+    timestamptz consumed_at
+    timestamptz released_at
+    timestamptz expired_at
+    text last_error
+    jsonb metadata
+  }
+  ai_operations {
+    uuid operation_id PK
+    uuid org_id FK
+    text status
+    numeric estimated_cost_usd
+    int input_tokens
+    int output_tokens
+  }
+  credit_ledger {
+    uuid id PK
+    uuid org_id FK
+    uuid project_id FK
+    uuid reservation_id FK
+    numeric cost_usd
+    int tokens_used
+    timestamptz created_at
+  }

@@ -113,7 +113,11 @@ export class PostgresBudgetRepository {
            COALESCE((SELECT SUM(released_amount_usd) FROM budget_reservations
              WHERE org_id = $1 AND released_at IS NOT NULL
                AND ($2::timestamptz IS NULL OR released_at >= $2)
-               AND ($3::timestamptz IS NULL OR released_at < $3)), 0) AS released_usd`,
+               AND ($3::timestamptz IS NULL OR released_at < $3)), 0) AS released_usd,
+           COALESCE((SELECT COUNT(*) FROM budget_reservations
+             WHERE org_id = $1 AND status = 'expired'
+               AND ($2::timestamptz IS NULL OR expired_at >= $2)
+               AND ($3::timestamptz IS NULL OR expired_at < $3)), 0) AS expired_count`,
         [orgId, from ?? null, to ?? null],
       );
       const row = result.rows[0];
@@ -121,6 +125,7 @@ export class PostgresBudgetRepository {
         reservedUsd: normalizeMoney(String(row.reserved_usd)),
         consumedUsd: normalizeMoney(String(row.consumed_usd)),
         releasedUsd: normalizeMoney(String(row.released_usd)),
+        expiredCount: Number(row.expired_count),
       };
     });
   }

@@ -509,3 +509,27 @@ ALTER TABLE workflows DROP CONSTRAINT IF EXISTS workflows_version_positive;
 ALTER TABLE workflows ADD CONSTRAINT workflows_version_positive CHECK (version > 0);
 CREATE INDEX IF NOT EXISTS idx_engine_tasks_org_revision ON engine_tasks(org_id, id, revision);
 CREATE INDEX IF NOT EXISTS idx_workflows_active_lease ON workflows(org_id, lease_expires_at);
+
+
+-- 16. Propuestas de reparación AI durables y aprobaciones auditables.
+CREATE TABLE IF NOT EXISTS engine_repair_proposals (
+  id UUID PRIMARY KEY,
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  task_id UUID NOT NULL REFERENCES engine_tasks(id) ON DELETE CASCADE,
+  created_by UUID NOT NULL REFERENCES users(id),
+  approved_by UUID REFERENCES users(id),
+  proposal JSONB NOT NULL DEFAULT '{}'::jsonb,
+  base_hashes JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'applied', 'rejected', 'expired')),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  approved_at TIMESTAMPTZ,
+  applied_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_engine_repairs_org_task ON engine_repair_proposals(org_id, task_id, status);
+ALTER TABLE engine_repair_proposals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE engine_repair_proposals FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS p_engine_repairs_isolation ON engine_repair_proposals;
+CREATE POLICY p_engine_repairs_isolation ON engine_repair_proposals
+  USING (org_id = auth_current_org_id()) WITH CHECK (org_id = auth_current_org_id());

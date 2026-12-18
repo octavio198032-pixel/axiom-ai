@@ -20,7 +20,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
   projects, project_participants, sandbox_snapshots, ai_proposals, credit_ledger,
   immutable_audit_logs, ai_operations, budgets, notifications, workflows,
   engine_tasks, engine_task_events, generated_artifacts, budget_reservations,
-  event_outbox, workflow_locks
+  event_outbox, workflow_locks, engine_repair_proposals
 TO axiom_app;
 
 -- No se permite alterar políticas ni el esquema desde el rol de aplicación.

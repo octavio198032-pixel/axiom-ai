@@ -29,8 +29,8 @@ test('Fase 6 bloquea sin runner y exige hashes y aprobación para reparar', asyn
   const repairBody = await repair.json();
   assert.equal(repair.status, 200);
   const approval = await fetch(`${base}/api/engine/tasks/${task.id}/repair-approval`, { method: 'POST', headers, body: JSON.stringify({ confirm: true, proposalId: repairBody.proposalId }) });
-  assert.equal(approval.status, 200);
-  assert.equal((await approval.json()).applied, true);
+  assert.equal(approval.status, 403);
+  assert.match((await approval.json()).error, /no puede aprobar/i);
 });
 
 test('verification/evaluate devuelve INCONCLUSIVE y nunca PASSED sin evidencia del runner', async (t) => {

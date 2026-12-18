@@ -20,6 +20,7 @@ import { PostgresTaskRepository } from './services/db/repositories/task-reposito
 import { PostgresSnapshotRepository } from './services/db/repositories/snapshot-repository.mjs';
 import { PostgresLedgerRepository } from './services/db/repositories/ledger-repository.mjs';
 import { PostgresProposalRepository } from './services/db/repositories/proposal-repository.mjs';
+import { PostgresRepairRepository } from './services/db/repositories/repair-repository.mjs';
 import { TaskGraph } from './src/modules/agent-orchestration/domain/task-graph.mjs';
 import { WorkflowStateMachine } from './src/modules/agent-orchestration/domain/workflow-state-machine.mjs';
 import { ProjectIntelligenceService } from './services/intelligence/project-intelligence.mjs';
@@ -118,6 +119,7 @@ export function createFullPlatformServer({
   taskEngine = null,
   taskRepository = null,
   proposalRepository = null,
+  repairRepository = null,
   sandboxAdapter = new SandboxAdapter(),
   previewRenderer = new PreviewRenderer(),
   repairAdvisor = new RepairAdvisor(),
@@ -138,6 +140,7 @@ export function createFullPlatformServer({
   snapshotService ??= pool ? new PostgresSnapshotRepository(pool) : new SnapshotBranchService();
   creditLedger ??= pool ? new PostgresLedgerRepository(pool) : new CreditLedgerService();
   proposalRepository ??= pool ? new PostgresProposalRepository(pool) : null;
+  repairRepository ??= pool ? new PostgresRepairRepository(pool) : null;
   async function getEngineTask(taskId, orgId) {
     const cached = taskEngine.get(taskId, orgId);
     if (cached || !taskRepository) return cached;
@@ -445,7 +448,9 @@ export function createFullPlatformServer({
           const proposal = await generationPipeline.proposeRepair({ task, findings: Array.isArray(body.findings) ? body.findings.slice(0, 100) : [], artifacts: task.artifacts });
           const proposalId = crypto.randomUUID();
           const baseHashes = Object.fromEntries(task.artifacts.map((artifact) => [artifact.path, crypto.createHash('sha256').update(String(artifact.content ?? '')).digest('hex')]));
-          repairApprovals.set(proposalId, { proposalId, orgId, taskId: task.id, createdBy: userId, baseHashes, proposal });
+          const repairRecord = { proposalId, orgId, taskId: task.id, createdBy: userId, baseHashes, proposal };
+          if (repairRepository) await repairRepository.create(repairRecord);
+          else repairApprovals.set(proposalId, repairRecord);
           return sendJson(res, 200, { proposalId, proposal, applied: false, requiresHumanApproval: true, baseHashes }, req);
         } catch (error) {
           return sendJson(res, error.statusCode ?? 502, { error: error.message, code: error.statusCode === 503 ? 'LLM_NOT_CONFIGURED' : 'REPAIR_PROPOSAL_FAILED' }, req);
@@ -495,8 +500,11 @@ export function createFullPlatformServer({
         if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
         if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
         if (body.confirm !== true || typeof body.proposalId !== 'string') return sendJson(res, 409, { error: 'La aprobación requiere confirm=true y proposalId.' }, req);
-        const record = repairApprovals.get(body.proposalId);
+        const record = repairRepository
+          ? await repairRepository.get(orgId, body.proposalId)
+          : repairApprovals.get(body.proposalId);
         if (!record || record.orgId !== orgId || record.taskId !== task.id) return sendJson(res, 404, { error: 'Propuesta de reparación no encontrada' }, req);
+        if (record.createdBy === userId) return sendJson(res, 403, { error: 'El autor de la reparación no puede aprobar su propia propuesta.' }, req);
         const currentHashes = Object.fromEntries(task.artifacts.map((artifact) => [artifact.path, crypto.createHash('sha256').update(String(artifact.content ?? '')).digest('hex')]));
         if (JSON.stringify(currentHashes) !== JSON.stringify(record.baseHashes)) return sendJson(res, 409, { error: 'Los artefactos cambiaron desde la propuesta; se requiere una nueva reparación.' }, req);
         const patches = record.proposal?.patches;
@@ -506,9 +514,13 @@ export function createFullPlatformServer({
           return patch ? { ...artifact, content: patch.content, sha256: crypto.createHash('sha256').update(patch.content).digest('hex') } : artifact;
         });
         for (const patch of patches) if (!task.artifacts.some((artifact) => artifact.path === patch.path) || !patch.path.startsWith('src/') || typeof patch.content !== 'string') return sendJson(res, 422, { error: 'Parche fuera del alcance permitido' }, req);
+        const approvedRecord = repairRepository
+          ? await repairRepository.approve(orgId, body.proposalId, userId, record.revision)
+          : record;
         const applied = taskEngine.applyApprovedArtifacts(task.id, artifacts, { actorId: userId, proposalId: body.proposalId });
-        repairApprovals.delete(body.proposalId);
         await persistEngineTask(applied);
+        if (repairRepository) await repairRepository.markApplied(orgId, body.proposalId, approvedRecord.revision);
+        else repairApprovals.delete(body.proposalId);
         return sendJson(res, 200, { applied: true, proposalId: body.proposalId, task: applied, requiresHumanApproval: false }, req);
       }
       if (engineExecuteMatch && method === 'POST') {

@@ -37,7 +37,8 @@ class FakePlatformStore {
 
 test('persistencia: proyectos y workflows usan el store inyectado', async (t) => {
   const platformStore = new FakePlatformStore();
-  const server = createFullPlatformServer({ platformStore });
+  const aiOrchestrator = { providers: [], catalog: [], execute: async () => ({ text: 'deterministic-test-result', artifacts: [], usage: { estimatedCostUsd: 0 } }) };
+  const server = createFullPlatformServer({ platformStore, aiOrchestrator });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const baseUrl = `http://127.0.0.1:${server.address().port}`;

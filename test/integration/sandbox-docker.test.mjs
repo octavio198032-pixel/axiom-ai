@@ -8,7 +8,9 @@ const dockerAvailable = process.env.CI === 'true' && image;
 test('runner Docker real ejecuta build/tests con red bloqueada y evidencia firmada', { skip: dockerAvailable ? false : 'Requiere CI y AXIOM_DOCKER_IMAGE fijada por digest' }, async () => {
   const adapter = new SandboxAdapter({ image, dockerBin: process.env.DOCKER_BIN ?? 'docker', timeoutMs: 120_000, evidenceSecret: 'ci-runner-evidence-secret-32-chars!' });
   const artifacts = [
-    { path: 'package.json', content: JSON.stringify({ name: 'axiom-runner-fixture', version: '1.0.0', private: true, scripts: { build: 'node build.mjs', test: 'node test.mjs' } }) },
+    { path: 'package.json', content: JSON.stringify({ name: 'axiom-runner-fixture', version: '1.0.0', private: true, dependencies: { react: 'file:vendor/react', 'react-dom': 'file:vendor/react-dom' }, scripts: { build: 'node build.mjs', test: 'node test.mjs' } }) },
+    { path: 'vendor/react/package.json', content: JSON.stringify({ name: 'react', version: '0.0.0' }) },
+    { path: 'vendor/react-dom/package.json', content: JSON.stringify({ name: 'react-dom', version: '0.0.0' }) },
     { path: 'build.mjs', content: "import { writeFile } from 'node:fs/promises'; await writeFile('dist.txt', 'build-ok');" },
     { path: 'test.mjs', content: "import { readFile } from 'node:fs/promises'; const value = await readFile('dist.txt', 'utf8'); if (value !== 'build-ok') throw new Error('build output inválido');" },
     { path: 'index.html', content: '<!doctype html><html><body>fixture</body></html>' },

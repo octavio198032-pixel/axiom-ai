@@ -7,7 +7,7 @@ Este registro aplica el protocolo de auditoría definido en `PROMPT 9`. Ningún 
 ## Auditoría de la integración de Fase 6
 
 **Fecha:** 2026-12-18
-**Commit auditado:** `33f9181414099a02c9e9fa991efd3549e5d110f3`
+**Commit base auditado:** `0df397ebdab0b508b3ba9e11709ccfc557af502d`
 **Alcance:** ciclo controlado de validación, runner aislado y reparación aprobada con hashes.
 
 ### Archivos modificados
@@ -26,7 +26,7 @@ Este registro aplica el protocolo de auditoría definido en `PROMPT 9`. Ningún 
 
 ### Pruebas ejecutadas
 
-- `npm test`: **79/79 correctas**.
+- `npm test`: **122 correctas, 0 fallos y 14 omitidas por ausencia de dependencias opcionales** (136 casos descubiertos).
 - Prueba unitaria del motor y sandbox: incluida en la suite completa, correcta.
 - Pruebas de integración/API: correctas, incluida `test/phase6-api.test.mjs`.
 - Regresión de plataforma, contratos, persistencia, seguridad y E2E: correctas dentro de la suite completa.
@@ -35,7 +35,7 @@ Este registro aplica el protocolo de auditoría definido en `PROMPT 9`. Ningún 
 - `git diff --check`: correcto.
 - Revisión de secretos del diff: sin credenciales detectadas.
 - CI GitHub para el commit Fase 6: correcto.
-- Auditoría posterior del entorno con variables `OPENAI_*` configuradas: inicialmente una prueba intentó usar el proveedor externo y falló por red. Tras aislar la prueba de persistencia con un orquestador determinista inyectado, `npm test` volvió a pasar con **79/79** incluso con esas variables presentes.
+- Auditoría posterior del entorno con variables `OPENAI_*` configuradas: inicialmente una prueba intentó usar el proveedor externo y falló por red. Tras aislar la prueba de persistencia con un orquestador determinista inyectado, la suite pasó sin realizar llamadas externas.
 
 ### Funcionamiento real demostrado
 
@@ -49,6 +49,7 @@ Este registro aplica el protocolo de auditoría definido en `PROMPT 9`. Ningún 
 1. La aprobación fallaba después de un ciclo estático exitoso porque `preflight_passed` no admitía reparaciones. Se corrigió permitiendo reparación aprobada desde ese estado y se repitieron las 79 pruebas.
 2. El ZIP de Fase 6 incluía un servidor reducido incompatible con la arquitectura actual. Se descartó el reemplazo ciego y se integraron únicamente los cambios compatibles.
 3. La prueba de persistencia podía depender accidentalmente de credenciales `OPENAI_*` del entorno y llamar a un proveedor real. Se corrigió inyectando un orquestador determinista en esa prueba.
+4. `test/phase2-api.test.mjs` esperaba `200 execution_failed` aunque el contrato vigente devuelve `503 awaiting_runner` sin sandbox. Se actualizó la aserción para no presentar la falta de runner como ejecución real.
 
 ### Problemas pendientes
 

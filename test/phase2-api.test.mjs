@@ -30,9 +30,9 @@ test('API Fase 2 planifica, genera y verifica sin simular ejecución', async (t)
   assert.equal(sandboxStatus.status, 200);
   assert.equal((await sandboxStatus.json()).executionEnabled, false);
   const executeResponse = await fetch(`${base}/api/engine/tasks/${planned.task.id}/execute`, { method: 'POST', headers, body: '{}' });
-  assert.equal(executeResponse.status, 200);
+  assert.equal(executeResponse.status, 503);
   const executed = await executeResponse.json();
-  assert.equal(executed.execution.status, 'runner_unavailable');
-  assert.equal(executed.execution.passed, false);
-  assert.equal(executed.task.state, 'execution_failed');
+  assert.equal(executed.status, 'awaiting_runner');
+  assert.equal(executed.execution, null);
+  assert.equal(executed.state, 'preflight_passed');
 });

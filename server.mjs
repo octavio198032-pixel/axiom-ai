@@ -16,6 +16,9 @@ import { RateLimiter } from './src/shared/security/rate-limiter.mjs';
 import { AIAdministrator, CapabilityDiscoveryManager, createAIOrchestrator } from './src/modules/ai-orchestration/index.mjs';
 import { AgentOrchestrator } from './src/modules/agent-orchestration/index.mjs';
 import { PostgresPlatformStore } from './services/persistence/postgres-platform-store.mjs';
+import { PostgresTaskRepository } from './services/db/repositories/task-repository.mjs';
+import { PostgresSnapshotRepository } from './services/db/repositories/snapshot-repository.mjs';
+import { PostgresLedgerRepository } from './services/db/repositories/ledger-repository.mjs';
 import { TaskGraph } from './src/modules/agent-orchestration/domain/task-graph.mjs';
 import { WorkflowStateMachine } from './src/modules/agent-orchestration/domain/workflow-state-machine.mjs';
 import { ProjectIntelligenceService } from './services/intelligence/project-intelligence.mjs';
@@ -96,8 +99,8 @@ export function createFullPlatformServer({
   authTeamService = null,
   platformStore = pool ? new PostgresPlatformStore(pool) : null,
   sastScanner = new SastScannerService(),
-  snapshotService = new SnapshotBranchService(),
-  creditLedger = new CreditLedgerService(),
+  snapshotService = null,
+  creditLedger = null,
   sessionSecret = SESSION_SECRET,
   allowedOrigins = ALLOWED_ORIGINS,
   authRateLimiter = new RateLimiter({ limit: 20, windowMs: 60_000 }),
@@ -112,6 +115,7 @@ export function createFullPlatformServer({
   capabilityManager = new CapabilityManager(),
   dynamicAgentFactory = new DynamicAgentFactory(),
   taskEngine = null,
+  taskRepository = null,
   sandboxAdapter = new SandboxAdapter(),
   previewRenderer = new PreviewRenderer(),
   repairAdvisor = new RepairAdvisor(),
@@ -128,6 +132,29 @@ export function createFullPlatformServer({
   const auditLogStore = new Map();
   const agentWorkflowsStore = new Map();
   taskEngine ??= new TaskEngine({ capabilityManager });
+  taskRepository ??= pool ? new PostgresTaskRepository(pool) : null;
+  snapshotService ??= pool ? new PostgresSnapshotRepository(pool) : new SnapshotBranchService();
+  creditLedger ??= pool ? new PostgresLedgerRepository(pool) : new CreditLedgerService();
+  async function getEngineTask(taskId, orgId) {
+    const cached = taskEngine.get(taskId, orgId);
+    if (cached || !taskRepository) return cached;
+    const persisted = await taskRepository.get(orgId, taskId);
+    return persisted ? taskEngine.hydrate(persisted) : null;
+  }
+  async function persistEngineTask(task) {
+    if (!taskRepository || !task) return task;
+    const existing = await taskRepository.get(task.orgId, task.id);
+    let durableTask = task;
+    if (existing) {
+      if (Number(task.revision ?? 1) !== Number(existing.revision)) {
+        throw Object.assign(new Error('Conflicto de revisión de tarea.'), { code: 'TASK_REVISION_CONFLICT', statusCode: 409 });
+      }
+      durableTask = { ...task, revision: Number(existing.revision) + 1 };
+    }
+    const saved = await taskRepository.save(durableTask, existing ? { expectedRevision: existing.revision } : {});
+    taskEngine.hydrate(saved);
+    return saved;
+  }
   generationPipeline ??= new GenerationPipeline({ modelRouter: new ModelRouter(), gateway: new LLMGateway() });
   const effectiveAIAdministrator = aiAdministrator ?? new AIAdministrator({ providers: aiOrchestrator.providers, catalog: aiOrchestrator.catalog });
   const effectiveCapabilityDiscovery = capabilityDiscovery ?? new CapabilityDiscoveryManager({ providerResolver: (providerId) => aiOrchestrator.providers.some((provider) => provider.metadata().id === providerId) });
@@ -343,7 +370,8 @@ export function createFullPlatformServer({
       if (method === 'POST' && path === '/api/engine/plan') {
         if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para planificar una tarea' }, req);
         const task = taskEngine.plan({ orgId, userId, prompt: body.prompt, target: body.target ?? 'web', projectId: body.projectId });
-        return sendJson(res, 201, { task, capabilityPlan: task.capabilityPlan, executionEnabled: sandboxAdapter.status().executionEnabled }, req);
+        const saved = await persistEngineTask(task);
+        return sendJson(res, 201, { task: saved, capabilityPlan: saved.capabilityPlan, executionEnabled: sandboxAdapter.status().executionEnabled }, req);
       }
       if (method === 'GET' && path === '/api/engine/sandbox/status') {
         return sendJson(res, 200, { sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req);
@@ -353,13 +381,13 @@ export function createFullPlatformServer({
       const engineVerifyMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/verify$/);
       const engineExecuteMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/execute$/);
       if (engineTaskMatch && method === 'GET') {
-        const task = taskEngine.get(engineTaskMatch[1], orgId);
+        const task = await getEngineTask(engineTaskMatch[1], orgId);
         return task ? sendJson(res, 200, { task, sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req) : sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
       }
 
       const previewMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/preview$/);
       if (previewMatch && method === 'GET') {
-        const task = taskEngine.get(previewMatch[1], orgId);
+        const task = await getEngineTask(previewMatch[1], orgId);
         if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
         if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
         if (!task.artifacts?.length) return sendJson(res, 409, { error: 'La tarea todavía no tiene artefactos generados.' }, req);
@@ -367,24 +395,25 @@ export function createFullPlatformServer({
       }
       const repairMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/repair-plan$/);
       if (repairMatch && method === 'POST') {
-        const task = taskEngine.get(repairMatch[1], orgId);
+        const task = await getEngineTask(repairMatch[1], orgId);
         if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
         if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
         return sendJson(res, 200, { repairPlan: repairAdvisor.createPlan({ task }) }, req);
       }
       if (engineGenerateMatch && method === 'POST') {
-        const task = taskEngine.get(engineGenerateMatch[1], orgId);
+        const task = await getEngineTask(engineGenerateMatch[1], orgId);
         if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
         taskEngine.transition(task.id, 'generating', userId);
         const artifacts = generateWebScaffold({ name: body.name, prompt: task.prompt });
         taskEngine.attachArtifacts(task.id, artifacts);
         const generated = taskEngine.transition(task.id, 'generated', userId);
-        return sendJson(res, 200, { task: generated, artifacts, sandbox: sandboxAdapter.status(), executionEnabled: false }, req);
+        const saved = await persistEngineTask(generated);
+        return sendJson(res, 200, { task: saved, artifacts, sandbox: sandboxAdapter.status(), executionEnabled: false }, req);
       }
 
       const aiGenerateMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/generate-ai$/);
       if (aiGenerateMatch && method === 'POST') {
-        const task = taskEngine.get(aiGenerateMatch[1], orgId);
+        const task = await getEngineTask(aiGenerateMatch[1], orgId);
         if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
         if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
         if (task.state !== 'planned') return sendJson(res, 409, { error: 'La tarea debe estar en estado planned para generar con IA.', state: task.state }, req);
@@ -394,16 +423,18 @@ export function createFullPlatformServer({
           const generation = await generationPipeline.generate({ task, workPlan });
           taskEngine.attachArtifacts(task.id, generation.files);
           const generated = taskEngine.transition(task.id, 'generated', userId);
-          return sendJson(res, 200, { task: generated, generation, executionEnabled: false }, req);
+          const saved = await persistEngineTask(generated);
+          return sendJson(res, 200, { task: saved, generation, executionEnabled: false }, req);
         } catch (error) {
-          taskEngine.transition(task.id, 'failed', userId);
+          const failed = taskEngine.transition(task.id, 'failed', userId);
+          await persistEngineTask(failed);
           return sendJson(res, error.statusCode ?? 502, { error: error.message, code: error.statusCode === 503 ? 'LLM_NOT_CONFIGURED' : 'GENERATION_FAILED' }, req);
         }
       }
 
       const aiRepairMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/repair-ai$/);
       if (aiRepairMatch && method === 'POST') {
-        const task = taskEngine.get(aiRepairMatch[1], orgId);
+        const task = await getEngineTask(aiRepairMatch[1], orgId);
         if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
         if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
         if (!task.artifacts?.length) return sendJson(res, 409, { error: 'La tarea no tiene artefactos para reparar.' }, req);
@@ -418,18 +449,19 @@ export function createFullPlatformServer({
         }
       }
       if (engineVerifyMatch && method === 'POST') {
-        const task = taskEngine.get(engineVerifyMatch[1], orgId);
+        const task = await getEngineTask(engineVerifyMatch[1], orgId);
         if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
         if (task.state === 'generated') taskEngine.transition(task.id, 'validating', userId);
         const report = preflightVerification.evaluate({ artifacts: task.artifacts, target: task.target });
         const verifiedTask = taskEngine.attachVerification(task.id, report);
         if (report.status === 'preflight_passed') taskEngine.transition(task.id, 'preflight_passed', userId);
-        return sendJson(res, 200, { task: taskEngine.get(task.id, orgId), verification: report, sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req);
+        await persistEngineTask(taskEngine.get(task.id, orgId));
+        return sendJson(res, 200, { task: await getEngineTask(task.id, orgId), verification: report, sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req);
       }
 
       const cycleMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/cycle$/);
       if (cycleMatch && method === 'POST') {
-        const task = taskEngine.get(cycleMatch[1], orgId);
+        const task = await getEngineTask(cycleMatch[1], orgId);
         if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
         if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
         if (!['generated', 'execution_failed', 'needs_changes'].includes(task.state)) return sendJson(res, 409, { error: 'La tarea no está lista para iniciar un ciclo.', state: task.state }, req);
@@ -438,23 +470,25 @@ export function createFullPlatformServer({
         taskEngine.attachVerification(task.id, verification);
         if (!verification.passed) {
           taskEngine.transition(task.id, 'needs_changes', userId);
-          return sendJson(res, 200, { status: 'blocked_preflight', task: taskEngine.get(task.id, orgId), verification, execution: null }, req);
+          await persistEngineTask(taskEngine.get(task.id, orgId));
+          return sendJson(res, 200, { status: 'blocked_preflight', task: await getEngineTask(task.id, orgId), verification, execution: null }, req);
         }
         taskEngine.transition(task.id, 'preflight_passed', userId);
         const sandbox = sandboxAdapter.status();
-        if (!sandbox.executionEnabled) return sendJson(res, 200, { status: 'awaiting_runner', task: taskEngine.get(task.id, orgId), verification, sandbox, execution: null }, req);
+        if (!sandbox.executionEnabled) { await persistEngineTask(taskEngine.get(task.id, orgId)); return sendJson(res, 200, { status: 'awaiting_runner', task: await getEngineTask(task.id, orgId), verification, sandbox, execution: null }, req); }
         taskEngine.transition(task.id, 'running', userId);
         let execution;
         try { execution = await sandboxAdapter.execute({ taskId: task.id, artifacts: task.artifacts, target: task.target }); }
         catch (error) { execution = { status: 'failed', passed: false, buildExecuted: false, testsExecuted: false, error: error.message }; }
         taskEngine.attachExecution(task.id, execution);
         taskEngine.transition(task.id, execution.passed === true ? 'execution_passed' : 'execution_failed', userId);
-        return sendJson(res, 200, { status: execution.passed === true ? 'passed' : 'execution_failed', task: taskEngine.get(task.id, orgId), verification, execution, sandbox }, req);
+        await persistEngineTask(taskEngine.get(task.id, orgId));
+        return sendJson(res, 200, { status: execution.passed === true ? 'passed' : 'execution_failed', task: await getEngineTask(task.id, orgId), verification, execution, sandbox }, req);
       }
 
       const approvalMatch = path.match(/^\/api\/engine\/tasks\/([^/]+)\/repair-approval$/);
       if (approvalMatch && method === 'POST') {
-        const task = taskEngine.get(approvalMatch[1], orgId);
+        const task = await getEngineTask(approvalMatch[1], orgId);
         if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
         if (task.userId !== userId && !['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Sin permisos sobre esta tarea' }, req);
         if (body.confirm !== true || typeof body.proposalId !== 'string') return sendJson(res, 409, { error: 'La aprobación requiere confirm=true y proposalId.' }, req);
@@ -471,11 +505,12 @@ export function createFullPlatformServer({
         for (const patch of patches) if (!task.artifacts.some((artifact) => artifact.path === patch.path) || !patch.path.startsWith('src/') || typeof patch.content !== 'string') return sendJson(res, 422, { error: 'Parche fuera del alcance permitido' }, req);
         const applied = taskEngine.applyApprovedArtifacts(task.id, artifacts, { actorId: userId, proposalId: body.proposalId });
         repairApprovals.delete(body.proposalId);
+        await persistEngineTask(applied);
         return sendJson(res, 200, { applied: true, proposalId: body.proposalId, task: applied, requiresHumanApproval: false }, req);
       }
       if (engineExecuteMatch && method === 'POST') {
         if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para ejecutar una tarea' }, req);
-        const task = taskEngine.get(engineExecuteMatch[1], orgId);
+        const task = await getEngineTask(engineExecuteMatch[1], orgId);
         if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
         if (task.state !== 'preflight_passed') return sendJson(res, 409, { error: 'La tarea requiere preflight_passed antes de ejecutar', state: task.state }, req);
         taskEngine.transition(task.id, 'running', userId);
@@ -487,7 +522,8 @@ export function createFullPlatformServer({
         }
         taskEngine.attachExecution(task.id, result);
         taskEngine.transition(task.id, result.passed === true ? 'execution_passed' : 'execution_failed', userId);
-        return sendJson(res, 200, { task: taskEngine.get(task.id, orgId), execution: result, sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req);
+        await persistEngineTask(taskEngine.get(task.id, orgId));
+        return sendJson(res, 200, { task: await getEngineTask(task.id, orgId), execution: result, sandbox: sandboxAdapter.status(), executionEnabled: sandboxAdapter.status().executionEnabled }, req);
       }
 
       if (method === 'POST' && path === '/api/intelligence/scan') {
@@ -892,7 +928,7 @@ export function createFullPlatformServer({
         const project = await ensureProject(orgId, projectId, { name: body.name, repoUrl: body.repoUrl, owner: userId });
         const astGraph = buildProjectAstGraph(files);
         const sastReport = sastScanner.scanFiles(files, activeLang);
-        const snapshots = snapshotService.seedInitialBranch(projectId, userId);
+        const snapshots = await snapshotService.seedInitialBranch(orgId, projectId, userId);
 
         const proposalId = crypto.randomUUID();
         const proposal = {
@@ -919,7 +955,7 @@ export function createFullPlatformServer({
         addAuditEvent(orgId, { actorUserId: userId, action: 'workspace.audit.completed', resourceId: projectId, projectId, metadata: { score: sastReport.score, findings: project.criticalFindings } });
         if (!sastReport.passed) await addNotification(orgId, { type: 'security_finding', severity: 'error', title: 'Hallazgos de seguridad detectados', message: `El proyecto ${project.name} requiere atención.` });
 
-        creditLedger.recordUsage({
+        await creditLedger.recordUsage({
           orgId,
           projectId,
           featureName: 'AST & SAST Security Audit',
@@ -932,7 +968,7 @@ export function createFullPlatformServer({
           astGraph,
           proposal,
           snapshots,
-          credits: creditLedger.getSummary(orgId),
+          credits: await creditLedger.getSummary(orgId),
         }, req);
       }
 
@@ -955,7 +991,8 @@ export function createFullPlatformServer({
           }, req);
         }
         proposal.status = 'approved';
-        const branch = snapshotService.forkBranch({
+        const branch = await snapshotService.forkBranch({
+          orgId,
           projectId: proposal.projectId,
           newBranchName: `ai-verified-${proposal.id.slice(0, 6)}`,
           actorId: userId,
@@ -982,11 +1019,12 @@ export function createFullPlatformServer({
         if (!['owner', 'admin', 'developer'].includes(orgRole)) {
           return sendJson(res, 403, { error: activeLang === 'en' ? 'Insufficient role to rollback' : 'Rol insuficiente para ejecutar rollback' }, req);
         }
-        const result = snapshotService.rollbackToSnapshot({
+        const result = await snapshotService.rollbackToSnapshot({
+          orgId,
           projectId: rollbackMatch[1],
           targetSnapshotId: body.targetSnapshotId,
         });
-        creditLedger.recordUsage({
+        await creditLedger.recordUsage({
           orgId,
           projectId: rollbackMatch[1],
           featureName: 'AI Regression Rollback ($0 Guarantee)',
@@ -996,7 +1034,7 @@ export function createFullPlatformServer({
         });
         return sendJson(res, 200, {
           ...result,
-          credits: creditLedger.getSummary(orgId),
+          credits: await creditLedger.getSummary(orgId),
         }, req);
       }
 
@@ -1026,7 +1064,7 @@ export function createFullPlatformServer({
 
       // 7. Libro Mayor de Créditos
       if (method === 'GET' && path === '/api/credits') {
-        return sendJson(res, 200, creditLedger.getSummary(orgId), req);
+        return sendJson(res, 200, await creditLedger.getSummary(orgId), req);
       }
 
       return sendJson(res, 404, { error: 'Ruta no encontrada' }, req);

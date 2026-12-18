@@ -493,3 +493,19 @@ BEGIN
     ON CONFLICT (org_id, operation_id) DO NOTHING;
   RETURN FOUND;
 END $$;
+
+-- 15. Versionado y payload durable para repositorios de la Etapa 2.
+ALTER TABLE engine_tasks ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE engine_tasks ADD COLUMN IF NOT EXISTS payload JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE engine_tasks DROP CONSTRAINT IF EXISTS engine_tasks_revision_positive;
+ALTER TABLE engine_tasks ADD CONSTRAINT engine_tasks_revision_positive CHECK (revision > 0);
+ALTER TABLE ai_proposals ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE ai_proposals ADD COLUMN IF NOT EXISTS base_hashes JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE sandbox_snapshots ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE workflows ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE workflows ADD COLUMN IF NOT EXISTS active_run_id UUID;
+ALTER TABLE workflows ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ;
+ALTER TABLE workflows DROP CONSTRAINT IF EXISTS workflows_version_positive;
+ALTER TABLE workflows ADD CONSTRAINT workflows_version_positive CHECK (version > 0);
+CREATE INDEX IF NOT EXISTS idx_engine_tasks_org_revision ON engine_tasks(org_id, id, revision);
+CREATE INDEX IF NOT EXISTS idx_workflows_active_lease ON workflows(org_id, lease_expires_at);

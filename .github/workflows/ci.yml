@@ -107,12 +107,15 @@ jobs:
         env:
           PGPASSWORD: ownerpw
         run: psql -h localhost -U axiom_owner -d axiom -v ON_ERROR_STOP=1 -f db/grants.sql
+      - name: Tests DB con el rol migrador
+        env:
+          DATABASE_URL: postgresql://axiom_owner:ownerpw@localhost:5432/axiom
+        run: npm run test:db
       - name: Tests con el rol de aplicación (RLS activo)
         env:
           DATABASE_URL: postgresql://axiom_app:apppw@localhost:5432/axiom
         run: |
           npm run test:unit
-          npm run test:db
           npm run test:integration
           npm run test:contract
           npm run test:e2e

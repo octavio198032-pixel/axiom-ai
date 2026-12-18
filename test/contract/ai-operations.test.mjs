@@ -115,7 +115,7 @@ test('contrato: workspace assist envía contexto al Gateway y devuelve routing',
   const baseUrl = `http://127.0.0.1:${port}`;
   const register = await fetch(`${baseUrl}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: `workspace-assist-${UNIQ}@test.local`, password: 'Password2026!', displayName: 'Workspace User' }) });
   const { token } = await register.json();
-  const response = await fetch(`${baseUrl}/api/workspace/assist`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'review_security', projectId: 'secure-project', files: [{ path: 'src/service.js', content: 'export const value = 1;' }], ast: { nodeCount: 4 }, sast: { findings: [{ rule: 'demo' }] } }) });
+  const response = await fetch(`${baseUrl}/api/workspace/assist`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'review_security', projectId: 'secure-project', maxCostUsd: 0.01, files: [{ path: 'src/service.js', content: 'export const value = 1;' }], ast: { nodeCount: 4 }, sast: { findings: [{ rule: 'demo' }] } }) });
   assert.equal(response.status, 200);
   const result = await response.json();
   assert.equal(result.action, 'review_security');

@@ -71,6 +71,7 @@ function publicHttpError(error, lang = 'es') {
   if (error?.statusCode === 403) return lang === 'en' ? 'You do not have permission for this action.' : 'No tienes permisos para realizar esta acción.';
   if (error?.statusCode === 404) return lang === 'en' ? 'Resource not found.' : 'Recurso no encontrado.';
   if (error?.statusCode === 409) return lang === 'en' ? 'The operation cannot be performed in its current state.' : 'La operación no puede ejecutarse en su estado actual.';
+  if (error?.statusCode === 400) return lang === 'en' ? 'The request body is not valid JSON.' : 'El cuerpo de la solicitud no es un JSON válido.';
   if (error?.statusCode === 402) return lang === 'en' ? 'The operation exceeds the available budget.' : 'La operación supera el presupuesto disponible.';
   if (error?.statusCode === 422) return lang === 'en' ? 'The request contains invalid data.' : 'La solicitud contiene datos inválidos.';
   if (error?.statusCode === 429) return lang === 'en' ? 'Too many requests. Try again shortly.' : 'Demasiadas solicitudes. Intenta nuevamente en unos momentos.';
@@ -365,7 +366,7 @@ export function createFullPlatformServer({
         try {
           resolve(JSON.parse(body));
         } catch {
-          reject(new Error('JSON inválido'));
+          reject(Object.assign(new Error('JSON inválido'), { statusCode: 400 }));
         }
       });
       req.on('error', reject);
@@ -456,7 +457,8 @@ export function createFullPlatformServer({
       }
       if (method === 'POST' && path === '/api/engine/plan') {
         if (!['owner', 'admin', 'developer'].includes(orgRole)) return sendJson(res, 403, { error: 'Rol insuficiente para planificar una tarea' }, req);
-        const task = taskEngine.plan({ orgId, userId, prompt: body.prompt, target: body.target ?? 'web', projectId: body.projectId });
+        const planProject = await ensureProject(orgId, body.projectId ?? 'default-project');
+        const task = taskEngine.plan({ orgId, userId, prompt: body.prompt, target: body.target ?? 'web', projectId: planProject.id });
         const saved = await persistEngineTask(task);
         return sendJson(res, 201, { task: saved, capabilityPlan: saved.capabilityPlan, executionEnabled: sandboxAdapter.status().executionEnabled }, req);
       }
@@ -541,7 +543,8 @@ export function createFullPlatformServer({
       if (engineVerifyMatch && method === 'POST') {
         const task = await getEngineTask(engineVerifyMatch[1], orgId);
         if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
-        if (task.state === 'generated') taskEngine.transition(task.id, 'validating', userId);
+        if (task.state !== 'generated') return sendJson(res, 409, { error: 'La tarea debe estar en estado generated para verificar.', state: task.state }, req);
+        taskEngine.transition(task.id, 'validating', userId);
         const report = preflightVerification.evaluate({ artifacts: task.artifacts, target: task.target });
         const verifiedTask = taskEngine.attachVerification(task.id, report);
         if (report.status === 'preflight_passed') taskEngine.transition(task.id, 'preflight_passed', userId);
@@ -610,6 +613,10 @@ export function createFullPlatformServer({
         const task = await getEngineTask(engineExecuteMatch[1], orgId);
         if (!task) return sendJson(res, 404, { error: 'Tarea Engine no encontrada' }, req);
         if (task.state !== 'preflight_passed') return sendJson(res, 409, { error: 'La tarea requiere preflight_passed antes de ejecutar', state: task.state }, req);
+        const executionStatus = sandboxAdapter.status();
+        if (!executionStatus.executionEnabled) {
+          return sendJson(res, 503, { error: 'La ejecución en sandbox no está disponible en este entorno.', status: 'awaiting_runner', state: task.state, sandbox: executionStatus, execution: null }, req);
+        }
         taskEngine.transition(task.id, 'running', userId);
         let result;
         try {
@@ -997,7 +1004,12 @@ export function createFullPlatformServer({
         const current = await getBudget(orgId);
         const next = { ...current };
         for (const key of ['monthlyBudgetUsd', 'dailyBudgetUsd', 'maxOperationCostUsd', 'requireApprovalAboveUsd']) {
-          if (body[key] !== undefined) next[key] = Math.max(0, Number(body[key]));
+          if (body[key] === undefined) continue;
+          const amount = Number(body[key]);
+          if (!Number.isFinite(amount) || amount < 0) {
+            return sendJson(res, 422, { error: activeLang === 'en' ? `${key} must be a non-negative number` : `${key} debe ser un número mayor o igual a 0` }, req);
+          }
+          next[key] = amount;
         }
         if (Array.isArray(body.allowedProviders)) next.allowedProviders = body.allowedProviders.map(String);
         if (Array.isArray(body.blockedModels)) next.blockedModels = body.blockedModels.map(String);
@@ -1265,6 +1277,7 @@ export function createFullPlatformServer({
         provider: err.provider ?? null,
         retryable: Boolean(err.retryable),
         message: err.message,
+        ...(process.env.LOG_LEVEL === 'debug' ? { stack: err.stack } : {}),
       }));
       return sendJson(res, err.statusCode ?? 500, { error: publicHttpError(err, lang), requestId }, req);
     }

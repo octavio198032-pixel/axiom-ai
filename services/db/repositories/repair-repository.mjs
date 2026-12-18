@@ -1,3 +1,4 @@
+import { isUuid } from './uuid.mjs';
 const mapRepair = (row) => row && ({
   proposalId: row.id,
   orgId: row.org_id,
@@ -28,6 +29,7 @@ export class PostgresRepairRepository {
     });
   }
   async get(orgId, proposalId) {
+    if (!isUuid(orgId) || !isUuid(proposalId)) return null;
     return this.withOrganization(orgId, async (client) => {
       const result = await client.query('SELECT * FROM engine_repair_proposals WHERE org_id = $1 AND id = $2', [orgId, proposalId]);
       return mapRepair(result.rows[0]);

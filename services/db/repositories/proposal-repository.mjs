@@ -1,3 +1,4 @@
+import { isUuid, notFoundError } from './uuid.mjs';
 const mapProposal = (row) => {
   if (!row) return null;
   const payload = row.diff_payload ?? {};
@@ -36,12 +37,14 @@ export class PostgresProposalRepository {
     });
   }
   async get(orgId, proposalId) {
+    if (!isUuid(orgId) || !isUuid(proposalId)) return null;
     return this.withOrganization(orgId, async (client) => {
       const result = await client.query('SELECT * FROM ai_proposals WHERE org_id = $1 AND id = $2', [orgId, proposalId]);
       return mapProposal(result.rows[0]);
     });
   }
   async approve(orgId, proposalId, approvedBy, expectedRevision = null) {
+    if (!isUuid(orgId) || !isUuid(proposalId)) throw notFoundError('Propuesta no encontrada');
     return this.withOrganization(orgId, async (client) => {
       const values = [orgId, proposalId, approvedBy];
       const condition = expectedRevision == null ? '' : ` AND revision = $${values.push(expectedRevision)}`;

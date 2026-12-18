@@ -1,15 +1,15 @@
 name: CD Production
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       revision:
         description: 'SHA de main a desplegar (vacío = commit actual de main)'
         required: false
+        type: string
+      confirm:
+        description: 'Escribe DEPLOY para confirmar el despliegue productivo'
+        required: true
         type: string
 
 permissions:
@@ -26,24 +26,50 @@ env:
 jobs:
   deploy-production:
     name: Build and deploy production
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:
       name: production
     steps:
+      - name: Validate manual confirmation
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          test "$CONFIRM" = "DEPLOY" || {
+            echo 'La confirmación debe ser exactamente DEPLOY' >&2
+            exit 1
+          }
+
+      - name: Validate production secrets
+        shell: bash
+        env:
+          PROD_HOST: ${{ secrets.PROD_HOST }}
+          PROD_USER: ${{ secrets.PROD_USER }}
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          PROD_KNOWN_HOSTS: ${{ secrets.PROD_KNOWN_HOSTS }}
+          PROD_ENV_FILE: ${{ secrets.PROD_ENV_FILE }}
+          PROD_MIGRATION_ENV_FILE: ${{ secrets.PROD_MIGRATION_ENV_FILE }}
+          PROD_REGISTRY_USER: ${{ secrets.PROD_REGISTRY_USER }}
+          PROD_REGISTRY_TOKEN: ${{ secrets.PROD_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          for value in PROD_HOST PROD_USER PROD_SSH_KEY PROD_KNOWN_HOSTS PROD_ENV_FILE PROD_MIGRATION_ENV_FILE PROD_REGISTRY_USER PROD_REGISTRY_TOKEN; do
+            test -n "${!value}" || { echo "Falta el secreto de Environment production: $value" >&2; exit 1; }
+          done
+          echo 'Los secretos requeridos están configurados.'
+
       - name: Resolve source revision
         id: revision
         shell: bash
         env:
           DISPATCH_REVISION: ${{ inputs.revision }}
-          WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           CURRENT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           revision="$DISPATCH_REVISION"
           if [ -z "$revision" ]; then
-            revision="${WORKFLOW_RUN_SHA:-$CURRENT_SHA}"
+            revision="$CURRENT_SHA"
           fi
           git_sha_re='^[0-9a-f]{40}$'
           [[ "$revision" =~ $git_sha_re ]] || { echo 'revision debe ser un SHA completo de 40 caracteres'; exit 1; }
@@ -53,6 +79,18 @@ jobs:
         with:
           ref: ${{ steps.revision.outputs.sha }}
           fetch-depth: 1
+
+      - name: Configure SSH
+        shell: bash
+        env:
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          PROD_KNOWN_HOSTS: ${{ secrets.PROD_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$PROD_SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$PROD_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -70,20 +108,6 @@ jobs:
             ${{ env.IMAGE_NAME }}:${{ steps.revision.outputs.sha }}
             ${{ env.IMAGE_NAME }}:production
 
-      - name: Configure SSH
-        shell: bash
-        env:
-          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
-          PROD_KNOWN_HOSTS: ${{ secrets.PROD_KNOWN_HOSTS }}
-        run: |
-          set -euo pipefail
-          test -n "$PROD_SSH_KEY" || { echo 'Falta PROD_SSH_KEY'; exit 1; }
-          test -n "$PROD_KNOWN_HOSTS" || { echo 'Falta PROD_KNOWN_HOSTS'; exit 1; }
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$PROD_SSH_KEY" > ~/.ssh/id_ed25519
-          printf '%s\n' "$PROD_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
-
       - name: Migrate and deploy production host
         shell: bash
         env:
@@ -96,9 +120,6 @@ jobs:
           IMAGE: ${{ env.IMAGE_NAME }}:${{ steps.revision.outputs.sha }}
         run: |
           set -euo pipefail
-          for value in PROD_HOST PROD_USER PROD_ENV_FILE PROD_MIGRATION_ENV_FILE PROD_REGISTRY_USER PROD_REGISTRY_TOKEN; do
-            test -n "${!value}" || { echo "Falta $value"; exit 1; }
-          done
           printf '%s' "$PROD_REGISTRY_TOKEN" | ssh "$PROD_USER@$PROD_HOST" "docker login ghcr.io -u '$PROD_REGISTRY_USER' --password-stdin"
           ssh "$PROD_USER@$PROD_HOST" "docker pull '$IMAGE'"
           ssh "$PROD_USER@$PROD_HOST" "docker run --rm --env-file '$PROD_MIGRATION_ENV_FILE' '$IMAGE' node scripts/migrate.mjs"

@@ -10,6 +10,7 @@ Este documento registra cómo se adaptó el esquema PostgreSQL de AXIOM a Supaba
 | Supabase `axiom-ai-dev` | Esquema de desarrollo, roles, permisos y datos temporales de pruebas | Credenciales copiadas a commits o datos de producción | Migrado, verificado y disponible |
 | Supabase `axiom-ai-prod` | Esquema y roles de producción, sin datos de aplicación iniciales | Fixtures de pruebas o contraseña compartida con desarrollo | Migrado, verificado y limpio |
 | Secretos del repositorio GitHub Actions | `SUPABASE_DEV_DATABASE_URL` y `SUPABASE_DEV_CA_CERT` | Valores visibles en variables públicas, logs o archivos versionados | Pendiente de permisos de escritura |
+| Vercel | Hosting opcional del frontend o runtime, si se confirma compatibilidad | Crear proyectos o copiar secretos de producción sin una decisión de arquitectura | Equipo Hobby verificado; AXIOM aún no tiene proyecto ni despliegues vinculados |
 | Entorno protegido del operador/runtime | Credenciales independientes por entorno y la CA PEM | Subir credenciales al repositorio | Protegido fuera del repositorio |
 
 Las credenciales de desarrollo y producción se mantienen fuera del repositorio. La contraseña de producción no debe copiarse a desarrollo, GitHub Actions ni a otro entorno.
@@ -182,5 +183,7 @@ Con `gh` autenticado con un token fine-grained limitado a este repositorio y con
 ## 8. Promoción posterior
 
 La creación y validación inicial de `axiom-ai-prod` ya está completada. Para el despliegue de la aplicación faltan únicamente los secretos del runtime y del workflow de GitHub; no se debe copiar la contraseña entre entornos.
+
+Vercel no forma parte todavía de la cadena de despliegue de AXIOM. El equipo `octavio198032-pixel's projects` está disponible en plan Hobby, pero no existe un proyecto Vercel vinculado al repositorio. Antes de crear uno hay que decidir si Vercel alojará el frontend, el backend o ambos, y validar la compatibilidad del modelo de ejecución Node.js con las conexiones, sesiones y trabajos de AXIOM. El detalle se mantiene en `docs/platforms/PLATFORM_INTEGRATION.md`.
 
 Antes de promover conviene cerrar los hallazgos residuales de la sección 7, al menos la validación de `p_org_id` en las funciones `SECURITY DEFINER`.

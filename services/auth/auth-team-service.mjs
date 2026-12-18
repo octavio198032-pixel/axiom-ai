@@ -228,13 +228,14 @@ export class AuthTeamService {
         throw err;
       }
 
+      // El modo en memoria solo conoce la pertenencia almacenada del usuario.
+      // Rechaza cualquier intento de seleccionar otra organización.
       if (orgId && orgId !== user.orgId) {
         const err = new Error(isEn ? 'User is not a member of this organization' : 'El usuario no pertenece a esta organización');
         err.statusCode = 403;
         throw err;
       }
-
-      const activeOrgId = orgId ?? user.orgId;
+      const activeOrgId = user.orgId;
       const token = signSessionToken(
         {
           userId: user.id,

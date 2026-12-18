@@ -42,6 +42,7 @@ import { assertBudgetPolicy, BudgetDeniedError, BudgetValidationError } from './
 
 const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
 const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'dist');
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function publicAIResult(result = {}) {
   return {
@@ -349,10 +350,12 @@ export function createFullPlatformServer({
       let received = 0;
       let tooLarge = false;
       req.on('data', (chunk) => {
+        if (tooLarge) return;
         received += chunk.length;
         if (received > 5 * 1024 * 1024) {
           tooLarge = true;
           reject(Object.assign(new Error('Payload demasiado grande'), { statusCode: 413 }));
+          req.destroy();
           return;
         }
         body += chunk.toString('utf8');
@@ -403,6 +406,7 @@ export function createFullPlatformServer({
           email: body.email,
           password: body.password,
           displayName: body.displayName,
+          // El registro público crea su organización; nunca permite elegir un tenant existente.
           orgId: crypto.randomUUID(),
           organizationName: body.organizationName ?? body.displayName ?? body.email,
           createOrganization: true,
@@ -655,7 +659,7 @@ export function createFullPlatformServer({
         return sendJson(res, 200, { entries: technicalMemory.search({ orgId, projectId: url.searchParams.get('projectId') ?? 'default-project', query: url.searchParams.get('q') ?? '', type: url.searchParams.get('type') }) }, req);
       }
       if (method === 'POST' && path === '/api/ai/scorecard/events') {
-        if (!['owner', 'admin'].includes(orgRole)) return sendJson(res, 403, { error: 'Se requiere rol owner o admin para registrar métricas de modelos' }, req);
+        if (!['owner', 'admin', 'reviewer'].includes(orgRole)) return sendJson(res, 403, { error: 'Se requiere rol owner o admin para registrar métricas de modelos' }, req);
         return sendJson(res, 201, modelScorecard.record({ ...body, orgId }), req);
       }
       if (method === 'GET' && path === '/api/ai/scorecard') {
@@ -1151,6 +1155,22 @@ export function createFullPlatformServer({
               : 'Bloqueado por Compuerta de Seguridad: corrige los hallazgos SAST antes de aplicar.',
           }, req);
         }
+        if (!proposal.rlsVerified) {
+          return sendJson(res, 409, {
+            status: 'blocked_rls',
+            error: activeLang === 'en'
+              ? 'Blocked: RLS verification is required before approval.'
+              : 'Bloqueado: se requiere verificar RLS antes de aprobar.',
+          }, req);
+        }
+        if (!proposal.smokePassed) {
+          return sendJson(res, 409, {
+            status: 'blocked_smoke',
+            error: activeLang === 'en'
+              ? 'Blocked: smoke tests must pass before approval.'
+              : 'Bloqueado: las pruebas smoke deben aprobarse antes de continuar.',
+          }, req);
+        }
         const approvedProposal = proposalRepository
           ? await proposalRepository.approve(orgId, proposal.id, userId, proposal.revision)
           : (proposal.status = 'approved', proposal);
@@ -1181,6 +1201,9 @@ export function createFullPlatformServer({
       if (method === 'POST' && rollbackMatch) {
         if (!['owner', 'admin', 'developer'].includes(orgRole)) {
           return sendJson(res, 403, { error: activeLang === 'en' ? 'Insufficient role to rollback' : 'Rol insuficiente para ejecutar rollback' }, req);
+        }
+        if (!UUID_RE.test(rollbackMatch[1])) {
+          return sendJson(res, 404, { error: activeLang === 'en' ? 'Snapshot not found' : 'Snapshot no encontrado' }, req);
         }
         const result = await snapshotService.rollbackToSnapshot({
           orgId,

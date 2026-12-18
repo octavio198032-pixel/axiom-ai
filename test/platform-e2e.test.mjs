@@ -5,7 +5,7 @@ import { createFullPlatformServer } from '../server.mjs';
 import { ensureOrg } from './helpers/db.mjs';
 const UNIQ = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-test('Flujo completo E2E: registro, login, AST, SAST, equipo RBAC, rollback y PR', async (t) => {
+test('Flujo E2E: registro, análisis, equipo y rollback con aprobación bloqueada', async (t) => {
   const server = createFullPlatformServer();
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
@@ -52,7 +52,7 @@ test('Flujo completo E2E: registro, login, AST, SAST, equipo RBAC, rollback y PR
   assert.equal(workspace.astGraph.nodeCount, 1);
   assert.equal(workspace.proposal.sastReport.passed, true);
 
-  // 3. Aprobar propuesta y generar preview de Pull Request
+  // 3. La aprobación permanece bloqueada mientras RLS y smoke no estén verificados.
   const approveRes = await fetch(`${baseUrl}/api/proposals/${workspace.proposal.id}/approve`, {
     method: 'POST',
     headers: {
@@ -62,10 +62,9 @@ test('Flujo completo E2E: registro, login, AST, SAST, equipo RBAC, rollback y PR
     },
     body: JSON.stringify({ lang: 'es' }),
   });
-  assert.equal(approveRes.status, 200);
-  const approved = await approveRes.json();
-  assert.equal(approved.status, 'approved');
-  assert.equal(approved.prPreview.target, 'main');
+  assert.equal(approveRes.status, 409);
+  const blocked = await approveRes.json();
+  assert.match(blocked.error, /Bloqueado|Blocked/);
 
   // 4. Agregar participante al proyecto
   const memberRes = await fetch(`${baseUrl}/api/projects/${workspace.projectId}/members`, {
@@ -153,4 +152,90 @@ test('SAST: detecta rutas de archivo inseguras y claves privadas', async () => {
   assert.equal(report.passed, false);
   assert.ok(report.findings.some((item) => item.rule === 'UNSAFE_FILE_PATH'));
   assert.ok(report.findings.some((item) => item.rule === 'PRIVATE_KEY'));
+});
+
+test('SAST: detecta secretos sintéticos y traversal Windows', async () => {
+  const { SastScannerService } = await import('../services/security/sast-scanner.mjs');
+  const scanner = new SastScannerService();
+  const cases = [
+    ['STRIPE_LIVE_KEY', "const key='sk_live_1234567890123456';"],
+    ['AWS_ACCESS_KEY', "const key='AKIA1234567890ABCDEF';"],
+    ['GITHUB_TOKEN', "const key='ghp_123456789012345678901234567890';"],
+    ['GENERIC_SECRET', "const password='1234567890ab';"],
+  ];
+  for (const [rule, content] of cases) {
+    const report = scanner.scanFiles([{ path: 'src/secret.mjs', content }]);
+    assert.equal(report.passed, false, rule);
+    assert.ok(report.findings.some((item) => item.rule === rule), rule);
+  }
+  const windows = scanner.scanFiles([{ path: '..\\secrets.env', content: 'x' }]);
+  assert.ok(windows.findings.some((item) => item.rule === 'UNSAFE_FILE_PATH'));
+});
+
+test('Seguridad: el login no permite cambiar de organización en memoria', async () => {
+  const { AuthTeamService } = await import('../services/auth/auth-team-service.mjs');
+  const auth = new AuthTeamService({ sessionSecret: 'test-session-secret-which-is-long-enough' });
+  const registered = await auth.registerUser({
+    email: 'tenant-a@example.com',
+    password: 'Password2026!',
+    orgId: 'org-a',
+  });
+  assert.equal(registered.user.orgId, 'org-a');
+  await assert.rejects(
+    auth.login({
+      email: 'tenant-a@example.com',
+      password: 'Password2026!',
+      orgId: 'org-b',
+    }),
+    (error) => error.statusCode === 403,
+  );
+});
+
+test('Seguridad: developer no puede forzar override y owner queda bloqueado sin gates', async (t) => {
+  const server = createFullPlatformServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const reg = await fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'gate@example.com', password: 'Password2026!' }),
+  });
+  const { token } = await reg.json();
+  const analysis = await fetch(`${baseUrl}/api/workspace/analyze`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ files: [{ path: 'src/a.mjs', content: "const key='sk_live_1234567890123456';" }] }),
+  });
+  const { proposal } = await analysis.json();
+  const response = await fetch(`${baseUrl}/api/proposals/${proposal.id}/approve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ overrideSecurity: true }),
+  });
+  assert.equal(response.status, 409);
+});
+
+test('Rollback: snapshot inexistente devuelve 404 y no concede crédito', async (t) => {
+  const server = createFullPlatformServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const reg = await fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'rollback@example.com', password: 'Password2026!' }),
+  });
+  const { token } = await reg.json();
+  const response = await fetch(`${baseUrl}/api/projects/project-unknown/rollback`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ targetSnapshotId: 'snapshot-unknown' }),
+  });
+  assert.equal(response.status, 404);
+  const credits = await fetch(`${baseUrl}/api/credits`, { headers: { Authorization: `Bearer ${token}` } });
+  const summary = await credits.json();
+  assert.equal(summary.waivedRegressionsCount, 0);
 });

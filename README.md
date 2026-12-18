@@ -4,6 +4,17 @@ Prototipo funcional de una plataforma de ingeniería asistida por IA. Incluye AP
 
 > **Estado:** prototipo técnico reforzado; no es todavía un SaaS listo para producción. Las pruebas AST/SAST son heurísticas, los snapshots y créditos actuales se almacenan en memoria, y no existe un despliegue real a GitHub/producción.
 
+## Correcciones de hardening incluidas
+
+- El login en modo memoria ignora un `orgId` enviado por el cliente y conserva la organización registrada.
+- El registro público genera una organización nueva y no acepta un `orgId` arbitrario.
+- El SAST detecta secretos Stripe, AWS, GitHub y genéricos, además de traversal con separadores Windows.
+- La aprobación no permite overrides desde el cuerpo de la solicitud y exige rol `owner` o `admin`.
+- La aprobación queda bloqueada hasta que SAST, RLS y smoke tests estén verificados.
+- Un rollback con snapshot inexistente responde `404` y no registra crédito.
+
+Las verificaciones RLS y smoke todavía no tienen implementación real en este prototipo. Por eso una propuesta nueva queda bloqueada hasta completar esas integraciones.
+
 ## Funcionalidades presentes
 
 - Registro e inicio de sesión con hash de contraseña `scrypt`.

@@ -10,7 +10,7 @@ const SECRET_PATTERNS = [
 ];
 
 function isUnsafePath(path = '') {
-  const normalized = String(path).replace(/\\\\/g, '/');
+  const normalized = String(path).replace(/\\/g, '/');
   return normalized.startsWith('/') || normalized.split('/').some((part) => part === '..') || /^[A-Za-z]:/.test(normalized);
 }
 

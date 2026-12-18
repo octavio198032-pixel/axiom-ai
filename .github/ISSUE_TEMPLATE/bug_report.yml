@@ -1,0 +1,33 @@
+name: Reporte de bug
+description: Reporta un comportamiento incorrecto o una regresión.
+title: '[Bug]: '
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: Gracias por ayudar a mejorar AXIOM AI.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Resumen
+      description: Describe qué ocurrió y qué esperabas que ocurriera.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Pasos para reproducir
+      description: Incluye entradas mínimas, endpoint o escenario afectado.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versión o commit
+      placeholder: v1.0.0 o SHA corto
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs y contexto
+      description: Elimina tokens, contraseñas, secretos y datos personales antes de pegar logs.
+      render: shell

@@ -42,6 +42,7 @@ import { assertBudgetPolicy, BudgetDeniedError, BudgetValidationError } from './
 
 const { port: PORT, sessionSecret: SESSION_SECRET, allowedOrigins: ALLOWED_ORIGINS } = config;
 const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'dist');
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function publicAIResult(result = {}) {
   return {
@@ -1200,6 +1201,9 @@ export function createFullPlatformServer({
       if (method === 'POST' && rollbackMatch) {
         if (!['owner', 'admin', 'developer'].includes(orgRole)) {
           return sendJson(res, 403, { error: activeLang === 'en' ? 'Insufficient role to rollback' : 'Rol insuficiente para ejecutar rollback' }, req);
+        }
+        if (!UUID_RE.test(rollbackMatch[1])) {
+          return sendJson(res, 404, { error: activeLang === 'en' ? 'Snapshot not found' : 'Snapshot no encontrado' }, req);
         }
         const result = await snapshotService.rollbackToSnapshot({
           orgId,

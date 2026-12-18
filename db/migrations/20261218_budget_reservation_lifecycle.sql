@@ -173,6 +173,11 @@ BEGIN
      SET status = 'consumed', actual_cost_usd = p_actual_cost_usd, released_amount_usd = released,
          consumed_at = now(), last_error = CASE WHEN p_actual_cost_usd > r.amount_usd THEN 'over_reservation' ELSE NULL END
    WHERE id = r.id;
+  INSERT INTO event_outbox(org_id, aggregate_type, aggregate_id, event_type, payload)
+  VALUES (p_org_id, 'budget_reservation', r.id, 'budget.reservation.consumed',
+          jsonb_build_object('reservationId', r.id, 'operationId', r.operation_id,
+            'actualCostUsd', p_actual_cost_usd, 'releasedAmountUsd', released,
+            'ledgerId', ledger, 'status', 'consumed'));
   RETURN QUERY SELECT 'consumed'::TEXT, p_actual_cost_usd, released, ledger, CASE WHEN p_actual_cost_usd > r.amount_usd THEN 'over_reservation' ELSE 'consumed' END;
 END;
 $$;
@@ -192,6 +197,10 @@ BEGIN
     RETURN;
   END IF;
   UPDATE budget_reservations SET status = 'released', released_amount_usd = amount_usd, released_at = now(), last_error = p_reason WHERE id = r.id;
+  INSERT INTO event_outbox(org_id, aggregate_type, aggregate_id, event_type, payload)
+  VALUES (p_org_id, 'budget_reservation', r.id, 'budget.reservation.released',
+          jsonb_build_object('reservationId', r.id, 'operationId', r.operation_id,
+            'releasedAmountUsd', r.amount_usd, 'reason', p_reason, 'status', 'released'));
   RETURN QUERY SELECT 'released'::TEXT, r.amount_usd, p_reason;
 END;
 $$;
@@ -217,9 +226,61 @@ BEGIN
     UPDATE budget_reservations r
        SET status = 'expired', expired_at = now(), released_amount_usd = amount_usd, last_error = 'ttl_expired'
       FROM candidates c WHERE r.id = c.id
-    RETURNING r.id
+    RETURNING r.id, r.org_id, r.operation_id, r.amount_usd
+  ), events AS (
+    INSERT INTO event_outbox(org_id, aggregate_type, aggregate_id, event_type, payload)
+    SELECT org_id, 'budget_reservation', id, 'budget.reservation.expired',
+      jsonb_build_object('reservationId', id, 'operationId', operation_id,
+        'releasedAmountUsd', amount_usd, 'reason', 'ttl_expired', 'status', 'expired')
+    FROM changed
+    RETURNING id
   )
   SELECT COALESCE(array_agg(id), ARRAY[]::UUID[]) INTO ids FROM changed;
+  RETURN QUERY SELECT COALESCE(cardinality(ids), 0), ids;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION reconcile_orphaned_ai_operations(
+  p_stale_seconds INTEGER DEFAULT 1800,
+  p_batch_size INTEGER DEFAULT 100
+)
+RETURNS TABLE (reconciled_count INTEGER, operation_ids UUID[])
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE ids UUID[];
+BEGIN
+  IF p_stale_seconds < 1 OR p_stale_seconds > 86400 OR p_batch_size < 1 OR p_batch_size > 1000 THEN
+    RAISE EXCEPTION 'invalid reconciliation parameters' USING ERRCODE = '22023';
+  END IF;
+  WITH candidates AS (
+    SELECT o.operation_id, o.org_id
+      FROM ai_operations o
+     WHERE o.status = 'running'
+       AND o.created_at <= now() - make_interval(secs => p_stale_seconds)
+       AND NOT EXISTS (
+         SELECT 1 FROM budget_reservations r
+          WHERE r.org_id = o.org_id AND r.operation_id = o.operation_id
+            AND r.status = 'reserved' AND r.expires_at > now()
+       )
+     ORDER BY o.created_at
+     LIMIT p_batch_size
+     FOR UPDATE SKIP LOCKED
+  ), changed AS (
+    UPDATE ai_operations o
+       SET status = 'failed', error_code = 'BUDGET_RESERVATION_ORPHANED', completed_at = now()
+      FROM candidates c
+     WHERE o.operation_id = c.operation_id AND o.org_id = c.org_id
+    RETURNING o.operation_id, o.org_id
+  ), events AS (
+    INSERT INTO event_outbox(org_id, aggregate_type, aggregate_id, event_type, payload)
+    SELECT org_id, 'ai_operation', operation_id, 'ai.operation.reconciled',
+      jsonb_build_object('operationId', operation_id, 'reason', 'budget_reservation_orphaned', 'status', 'failed')
+    FROM changed
+    RETURNING aggregate_id
+  )
+  SELECT COALESCE(array_agg(operation_id), ARRAY[]::UUID[]) INTO ids FROM changed;
   RETURN QUERY SELECT COALESCE(cardinality(ids), 0), ids;
 END;
 $$;
@@ -228,3 +289,4 @@ COMMENT ON FUNCTION reserve_budget_lifecycle(UUID, UUID, UUID, NUMERIC, INTEGER,
 COMMENT ON FUNCTION consume_budget_reservation(UUID, UUID, UUID, NUMERIC, INTEGER, TEXT, TEXT) IS 'Liquida una reserva e inserta exactamente un ledger ligado a ella.';
 COMMENT ON FUNCTION release_budget_reservation(UUID, UUID, TEXT) IS 'Libera una reserva de forma idempotente.';
 COMMENT ON FUNCTION expire_budget_reservations(INTEGER) IS 'Expira reservas vencidas por lotes usando SKIP LOCKED.';
+COMMENT ON FUNCTION reconcile_orphaned_ai_operations(INTEGER, INTEGER) IS 'Marca operaciones running sin reserva activa como fallidas y emite outbox.';

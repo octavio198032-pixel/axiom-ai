@@ -112,6 +112,7 @@ jobs:
           DATABASE_URL: postgresql://axiom_app:apppw@localhost:5432/axiom
         run: |
           npm run test:unit
+          npm run test:db
           npm run test:integration
           npm run test:contract
           npm run test:e2e

@@ -66,6 +66,24 @@ async function insertOperation(pool, { orgId, projectId, operationId, task }) {
   }
 }
 
+async function insertOrphanOperation(pool, { orgId, projectId, operationId }) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT set_config('app.current_org_id', $1, true)", [orgId]);
+    await client.query(
+      "INSERT INTO ai_operations (operation_id, org_id, project_id, task, status, created_at, started_at) VALUES ($1, $2, $3, 'orphan-test', 'running', now() - interval '1 hour', now() - interval '1 hour')",
+      [operationId, orgId, projectId],
+    );
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 test('reservas PostgreSQL soportan concurrencia, liquidación idempotente, liberación y expiración', { skip: !databaseUrl }, async (t) => {
   const pool = new Pool({ connectionString: databaseUrl, max: 8 });
   const fixtures = await createFixtures(pool);
@@ -127,4 +145,21 @@ test('reservas PostgreSQL soportan concurrencia, liquidación idempotente, liber
 
   const usage = await repository.getBudgetUsage(fixtures.orgId);
   assert.equal(usage.consumedUsd, '4.25');
+
+  const orphanOperationId = crypto.randomUUID();
+  await insertOrphanOperation(pool, { orgId: fixtures.orgId, projectId: fixtures.projectId, operationId: orphanOperationId });
+  const reconciled = await repository.reconcileOrphanedOperations({ staleSeconds: 60, limit: 100 });
+  assert.equal(reconciled.operationIds.includes(orphanOperationId), true);
+
+  const events = await repository.claimOutbox({ orgId: fixtures.orgId, limit: 100 });
+  const eventTypes = events.map(event => event.event_type).sort();
+  assert.equal(eventTypes.includes('budget.reservation.consumed'), true);
+  assert.equal(eventTypes.includes('budget.reservation.released'), true);
+  assert.equal(eventTypes.includes('budget.reservation.expired'), true);
+  assert.equal(eventTypes.includes('ai.operation.reconciled'), true);
+  for (const event of events) {
+    const marked = await repository.markOutbox(event.id, { orgId: fixtures.orgId, published: true });
+    assert.equal(marked.status, 'published');
+  }
+  assert.equal((await repository.claimOutbox({ orgId: fixtures.orgId, limit: 100 })).length, 0);
 });

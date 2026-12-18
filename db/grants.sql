@@ -27,6 +27,7 @@ GRANT EXECUTE ON FUNCTION reserve_budget_lifecycle(UUID, UUID, UUID, NUMERIC, IN
 GRANT EXECUTE ON FUNCTION consume_budget_reservation(UUID, UUID, UUID, NUMERIC, INTEGER, TEXT, TEXT) TO axiom_app;
 GRANT EXECUTE ON FUNCTION release_budget_reservation(UUID, UUID, TEXT) TO axiom_app;
 GRANT EXECUTE ON FUNCTION expire_budget_reservations(INTEGER) TO axiom_app;
+GRANT EXECUTE ON FUNCTION reconcile_orphaned_ai_operations(INTEGER, INTEGER) TO axiom_app;
 
 -- No se permite alterar políticas ni el esquema desde el rol de aplicación.
 REVOKE CREATE ON SCHEMA public FROM axiom_app;

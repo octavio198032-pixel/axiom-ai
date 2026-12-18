@@ -23,6 +23,6 @@ ALTER TABLE immutable_audit_logs ENABLE TRIGGER USER;
 
 SELECT (SELECT count(*) FROM organizations) AS orgs,
        (SELECT count(*) FROM users) AS users,
-       (SELECT tgenabled FROM pg_trigger WHERE tgrelid = 'immutable_audit_logs'::regclass AND NOT tgisinternal) AS audit_trigger;
+       (SELECT tgenabled FROM pg_trigger WHERE tgrelid = 'immutable_audit_logs'::regclass AND NOT tgisinternal LIMIT 1) AS audit_trigger;
 
 COMMIT;

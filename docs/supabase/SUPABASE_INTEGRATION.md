@@ -97,7 +97,7 @@ psql "postgresql://postgres:<password>@<host>:5432/postgres" -v ON_ERROR_STOP=1 
 
 ### 6.1 Rol de conexión `axiom_backend`
 
-Creado en `axiom-ai-dev` con una contraseña aleatoria de 28 caracteres (no está en el repositorio). La plantilla reutilizable es `supabase/scripts/create_connection_roles.sql`, que recibe la contraseña por variable de `psql`.
+Creado en `axiom-ai-dev` y en `axiom-ai-prod` con contraseñas independientes, aleatorias y fuera del repositorio. La credencial de desarrollo fue rotada después de quedar expuesta durante la operación. La plantilla reutilizable es `supabase/scripts/create_connection_roles.sql`, que recibe la contraseña por variable de `psql`.
 
 ```sql
 CREATE ROLE axiom_backend LOGIN PASSWORD :'backend_password'
@@ -109,10 +109,10 @@ GRANT axiom_app TO axiom_backend WITH INHERIT TRUE, SET TRUE;
 
 ### 6.2 Cadena de conexión
 
-La conexión directa (`db.<ref>.supabase.co`) solo resuelve por IPv6 en el plan gratuito. Se usa el *Session pooler* `aws-1-sa-east-1.pooler.supabase.com:5432` (`aws-0-...` no reconoce el usuario). El *Transaction pooler* (puerto 6543) no sirve porque AXIOM depende de `SET LOCAL app.current_org_id` y de `FOR UPDATE`.
+La conexión directa (`db.<ref>.supabase.co`) solo resuelve por IPv6 en el plan gratuito. En desarrollo funcionó el *Session pooler* `aws-1-sa-east-1.pooler.supabase.com:5432`; en producción el endpoint correcto es `aws-0-sa-east-1.pooler.supabase.com:5432`. El identificador del usuario siempre es `axiom_backend.<ref>`. El *Transaction pooler* (puerto 6543) no sirve porque AXIOM depende de `SET LOCAL app.current_org_id` y de `FOR UPDATE`.
 
 ```bash
-DATABASE_URL="postgresql://axiom_backend.<ref>:<password>@aws-1-sa-east-1.pooler.supabase.com:5432/postgres?sslmode=verify-full"
+DATABASE_URL="postgresql://axiom_backend.<ref>:<password>@<session-pooler-host>:5432/postgres?sslmode=verify-full"
 DB_SSL=true
 DB_SSL_ROOT_CERT=/ruta/a/supabase-root-2021-ca.crt
 ```
@@ -136,7 +136,15 @@ Los tests dejan fixtures en el proyecto de desarrollo (en CI usan bases efímera
 
 `test:db` no se ejecuta contra Supabase porque necesita un rol migrador (dueño de las tablas); el rol `postgres` no tiene contraseña conocida y no se reutiliza.
 
-### 6.4 CI (`.github/workflows/supabase-rls.yml`)
+### 6.4 Producción (`axiom-ai-prod`)
+
+Se creó el proyecto Supabase de producción en la organización `rfpxlvzfzwktiyyhuiig`, región `sa-east-1`, con coste cotizado de **0 USD/mes**. Su ref es `lonkrgyhhcpbabkybpxf` y quedó `ACTIVE_HEALTHY`.
+
+Las cuatro migraciones se aplicaron en orden y se verificó que existen 21 tablas, todas con RLS activada y forzada. Se creó un `axiom_backend` independiente, con `LOGIN`, `INHERIT`, sin superusuario y sin `BYPASSRLS`. Las 28 pruebas de aislamiento pasaron (`28/28 PASS`). Después se ejecutaron los tests de aplicación contra producción: integración `8/8` (1 saltado por Docker), contratos `18/18` y E2E `8/8`.
+
+Los fixtures se eliminaron tras la prueba; la verificación final fue `orgs=0`, `users=0` y el trigger de auditoría activo (`O`). La producción queda con el esquema y los roles preparados, pero sin datos de aplicación ni conexión del runtime desplegado.
+
+### 6.5 CI (`.github/workflows/supabase-rls.yml`)
 
 Ejecuta `test:unit`, `test:integration`, `test:contract` y `test:e2e` con el rol de aplicación en PRs que tocan `db/`, `supabase/`, `services/`, `server.mjs` o `src/app/database.mjs`, y en ejecución manual. Antes verifica que el rol no es superusuario ni `BYPASSRLS`. No se ejecuta en PRs de forks (sin acceso a secretos).
 
@@ -161,6 +169,6 @@ Con `gh` autenticado con un token que tenga `secrets:write`: `gh secret set SUPA
 
 ## 8. Promoción posterior
 
-Para promover a producción se recomienda crear un proyecto Supabase separado (`axiom-ai-prod`) y aplicar las cuatro migraciones en orden con un rol migrador (desde el SQL editor o con la CLI enlazada al proyecto, no con `supabase db push` sobre `axiom-ai-dev`, cuyo historial no coincide). Después ejecutar `supabase/tests/rls_isolation.sql` como migrador, crear `axiom_backend` con `supabase/scripts/create_connection_roles.sql` usando una contraseña nueva, extraer la CA de ese pooler y volver a correr los tests. No se debe copiar la contraseña entre entornos.
+La creación y validación inicial de `axiom-ai-prod` ya está completada. Para el despliegue de la aplicación faltan únicamente los secretos del runtime y del workflow de GitHub; no se debe copiar la contraseña entre entornos.
 
 Antes de promover conviene cerrar los hallazgos residuales de la sección 7, al menos la validación de `p_org_id` en las funciones `SECURITY DEFINER`.

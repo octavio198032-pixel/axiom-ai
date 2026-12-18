@@ -1,6 +1,18 @@
 # Integración de AXIOM AI con Supabase (proyecto de desarrollo)
 
-Este documento registra cómo se adaptó el esquema PostgreSQL de AXIOM al proyecto Supabase de desarrollo `axiom-ai-dev`, qué se verificó y qué queda pendiente antes de promover a producción.
+Este documento registra cómo se adaptó el esquema PostgreSQL de AXIOM a Supabase, qué se verificó y qué queda pendiente para completar la cadena de desarrollo y CI. No contiene contraseñas, URLs con credenciales ni claves de API.
+
+## 0. Distribución de responsabilidades y datos
+
+| Plataforma o ubicación | Debe contener | No debe contener | Estado |
+|---|---|---|---|
+| Repositorio GitHub (`feat/supabase-dev-integration`) | Código, migraciones, tests, workflow y documentación | Contraseñas, tokens, URLs con credenciales o claves privadas | Sin cambios pendientes; `main` no se modifica |
+| Supabase `axiom-ai-dev` | Esquema de desarrollo, roles, permisos y datos temporales de pruebas | Credenciales copiadas a commits o datos de producción | Migrado, verificado y disponible |
+| Supabase `axiom-ai-prod` | Esquema y roles de producción, sin datos de aplicación iniciales | Fixtures de pruebas o contraseña compartida con desarrollo | Migrado, verificado y limpio |
+| Secretos del repositorio GitHub Actions | `SUPABASE_DEV_DATABASE_URL` y `SUPABASE_DEV_CA_CERT` | Valores visibles en variables públicas, logs o archivos versionados | Pendiente de permisos de escritura |
+| Entorno protegido del operador/runtime | Credenciales independientes por entorno y la CA PEM | Subir credenciales al repositorio | Protegido fuera del repositorio |
+
+Las credenciales de desarrollo y producción se mantienen fuera del repositorio. La contraseña de producción no debe copiarse a desarrollo, GitHub Actions ni a otro entorno.
 
 ## 1. Proyecto y entorno
 
@@ -148,14 +160,14 @@ Los fixtures se eliminaron tras la prueba; la verificación final fue `orgs=0`, 
 
 Ejecuta `test:unit`, `test:integration`, `test:contract` y `test:e2e` con el rol de aplicación en PRs que tocan `db/`, `supabase/`, `services/`, `server.mjs` o `src/app/database.mjs`, y en ejecución manual. Antes verifica que el rol no es superusuario ni `BYPASSRLS`. No se ejecuta en PRs de forks (sin acceso a secretos).
 
-**Pendiente (requiere tu token de GitHub):** el token disponible devolvió `403 Resource not accessible by integration` al intentar crear secretos de Actions. Hay que crear dos secretos del repositorio:
+**Pendiente (requiere un token de GitHub con permiso de escritura de secretos de Actions):** el token disponible permite operar con el repositorio, pero devuelve `403 Resource not accessible by integration` incluso al consultar los secretos. No se ha reintentado con el mismo token para evitar ciclos inútiles. Hay que crear dos secretos del repositorio:
 
 | Secreto | Valor |
 |---|---|
 | `SUPABASE_DEV_DATABASE_URL` | `postgresql://axiom_backend.<ref>:<password>@aws-1-sa-east-1.pooler.supabase.com:5432/postgres?sslmode=verify-full` |
 | `SUPABASE_DEV_CA_CERT` | Contenido PEM de `Supabase Root 2021 CA` |
 
-Con `gh` autenticado con un token que tenga `secrets:write`: `gh secret set SUPABASE_DEV_DATABASE_URL` y `gh secret set SUPABASE_DEV_CA_CERT < supabase-root-2021-ca.crt`.
+Con `gh` autenticado con un token fine-grained limitado a este repositorio y con permiso de escritura de secretos de Actions: `gh secret set SUPABASE_DEV_DATABASE_URL` y `gh secret set SUPABASE_DEV_CA_CERT < supabase-root-2021-ca.crt`. El token es temporal, no se guarda en archivos del proyecto y debe revocarse después de la operación.
 
 ## 7. Hallazgos residuales (no corregidos por ser decisiones de diseño existentes)
 

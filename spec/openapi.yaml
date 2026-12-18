@@ -242,3 +242,40 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
+
+  /api/verification/evaluate:
+    post:
+      summary: Evalúa artefactos sin aceptar evidencia de ejecución del cliente
+      description: Devuelve INCONCLUSIVE si no existe evidencia verificada emitida por el runner aislado; nunca acepta runnerEvidence enviado por HTTP.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  items:
+                    type: object
+                    required: [path, content]
+                    properties:
+                      path: { type: string }
+                      content: { type: string }
+                acceptance:
+                  type: array
+                  items: { type: string }
+      responses:
+        '200':
+          description: Resultado estático y decisión de verificación
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [passed, decision]
+                properties:
+                  passed: { type: boolean }
+                  decision: { type: string, enum: [approved, rejected, INCONCLUSIVE] }

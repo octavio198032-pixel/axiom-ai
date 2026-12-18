@@ -1,0 +1,38 @@
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#EAEFEB','primaryBorderColor':'#1F425A','primaryTextColor':'#1C2326','lineColor':'#1F425A','textColor':'#1C2326','background':'#F4F7F6','actorBkg':'#EAEFEB','actorBorder':'#1F425A','actorTextColor':'#1C2326','actorLineColor':'#4A5B63','signalColor':'#1C2326','signalTextColor':'#1C2326','labelBoxBkgColor':'#EAEFEB','labelBoxBorderColor':'#1F425A','labelTextColor':'#1C2326','loopTextColor':'#1C2326','noteBkgColor':'#EAEFEB','noteBorderColor':'#1F425A','noteTextColor':'#1C2326','activationBkgColor':'#D1D8D6','sequenceNumberColor':'#F4F7F6','attributeBackgroundColorOdd':'#F4F7F6','attributeBackgroundColorEven':'#EAEFEB','clusterBkg':'#F4F7F6','clusterBorder':'#D1D8D6','edgeLabelBackground':'#F4F7F6'}}}%%
+%% Flujo de datos de una operación AI con reserva durable
+sequenceDiagram
+  autonumber
+  actor U as Cliente
+  participant API as server.mjs
+  participant P as BudgetPolicyService
+  participant R as BudgetReservationService
+  participant DB as PostgreSQL
+  participant L as Proveedor LLM
+
+  U->>API: POST operación AI (JWT, prompt)
+  API->>API: Validar sesión, organización y RBAC
+  API->>P: evaluate(estimate, provider, model)
+  P-->>API: allowed o denied (límite, proveedor, aprobación)
+
+  alt Denegada por política
+    API-->>U: 402 budget_denied sin llamar al proveedor
+  else Permitida
+    API->>R: reserve(org, operation_id, amount, ttl)
+    R->>DB: BEGIN + set_config org + SELECT reserve_budget
+    DB->>DB: Lock budgets FOR UPDATE, sumar liquidado y reservas activas
+    alt Límite excedido o duplicado
+      DB-->>R: daily_limit, monthly_limit o already_reserved
+      R->>DB: ROLLBACK
+      API-->>U: 402 o 409 sin llamada externa
+    else Reserva creada
+      DB-->>R: reserved + reservation_id + expires_at
+      R->>DB: COMMIT, ai_operations en running
+      API->>L: complete(request)
+      L-->>API: texto, tokens, costo real
+      API->>R: consume(reservation_id, actual_cost, tokens)
+      R->>DB: BEGIN, lock reserva, INSERT credit_ledger (reservation_id)
+      DB->>DB: UPDATE reserva a consumed + outbox en la misma transacción
+      R->>DB: COMMIT
+      API-->>U: 200 con resultado y uso
+    end
+  end

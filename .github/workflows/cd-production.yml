@@ -1,0 +1,139 @@
+name: CD Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: 'SHA de main a desplegar (vacío = commit actual de main)'
+        required: false
+        type: string
+      confirm:
+        description: 'Escribe DEPLOY para confirmar el despliegue productivo'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository }}
+
+jobs:
+  deploy-production:
+    name: Build and deploy production
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+    steps:
+      - name: Validate manual confirmation
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          test "$CONFIRM" = "DEPLOY" || {
+            echo 'La confirmación debe ser exactamente DEPLOY' >&2
+            exit 1
+          }
+
+      - name: Validate production secrets
+        shell: bash
+        env:
+          PROD_HOST: ${{ secrets.PROD_HOST }}
+          PROD_USER: ${{ secrets.PROD_USER }}
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          PROD_KNOWN_HOSTS: ${{ secrets.PROD_KNOWN_HOSTS }}
+          PROD_ENV_FILE: ${{ secrets.PROD_ENV_FILE }}
+          PROD_MIGRATION_ENV_FILE: ${{ secrets.PROD_MIGRATION_ENV_FILE }}
+          PROD_REGISTRY_USER: ${{ secrets.PROD_REGISTRY_USER }}
+          PROD_REGISTRY_TOKEN: ${{ secrets.PROD_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          for value in PROD_HOST PROD_USER PROD_SSH_KEY PROD_KNOWN_HOSTS PROD_ENV_FILE PROD_MIGRATION_ENV_FILE PROD_REGISTRY_USER PROD_REGISTRY_TOKEN; do
+            test -n "${!value}" || { echo "Falta el secreto de Environment production: $value" >&2; exit 1; }
+          done
+          echo 'Los secretos requeridos están configurados.'
+
+      - name: Resolve source revision
+        id: revision
+        shell: bash
+        env:
+          DISPATCH_REVISION: ${{ inputs.revision }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          revision="$DISPATCH_REVISION"
+          if [ -z "$revision" ]; then
+            revision="$CURRENT_SHA"
+          fi
+          git_sha_re='^[0-9a-f]{40}$'
+          [[ "$revision" =~ $git_sha_re ]] || { echo 'revision debe ser un SHA completo de 40 caracteres'; exit 1; }
+          echo "sha=$revision" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.revision.outputs.sha }}
+          fetch-depth: 1
+
+      - name: Configure SSH
+        shell: bash
+        env:
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          PROD_KNOWN_HOSTS: ${{ secrets.PROD_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$PROD_SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$PROD_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish immutable image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE_NAME }}:${{ steps.revision.outputs.sha }}
+            ${{ env.IMAGE_NAME }}:production
+
+      - name: Migrate and deploy production host
+        shell: bash
+        env:
+          PROD_HOST: ${{ secrets.PROD_HOST }}
+          PROD_USER: ${{ secrets.PROD_USER }}
+          PROD_ENV_FILE: ${{ secrets.PROD_ENV_FILE }}
+          PROD_MIGRATION_ENV_FILE: ${{ secrets.PROD_MIGRATION_ENV_FILE }}
+          PROD_REGISTRY_USER: ${{ secrets.PROD_REGISTRY_USER }}
+          PROD_REGISTRY_TOKEN: ${{ secrets.PROD_REGISTRY_TOKEN }}
+          IMAGE: ${{ env.IMAGE_NAME }}:${{ steps.revision.outputs.sha }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$PROD_REGISTRY_TOKEN" | ssh "$PROD_USER@$PROD_HOST" "docker login ghcr.io -u '$PROD_REGISTRY_USER' --password-stdin"
+          ssh "$PROD_USER@$PROD_HOST" "docker pull '$IMAGE'"
+          ssh "$PROD_USER@$PROD_HOST" "docker run --rm --env-file '$PROD_MIGRATION_ENV_FILE' '$IMAGE' node scripts/migrate.mjs"
+          ssh "$PROD_USER@$PROD_HOST" "docker rm -f axiom-ai-production >/dev/null 2>&1 || true"
+          ssh "$PROD_USER@$PROD_HOST" "docker run -d --name axiom-ai-production --restart unless-stopped --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop=ALL --security-opt=no-new-privileges --env-file '$PROD_ENV_FILE' -p 3000:3000 '$IMAGE'"
+          for attempt in $(seq 1 30); do
+            if ssh "$PROD_USER@$PROD_HOST" "curl --fail --silent --show-error http://127.0.0.1:3000/health"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'Healthcheck de producción agotó los reintentos' >&2
+          ssh "$PROD_USER@$PROD_HOST" "docker logs --tail 100 axiom-ai-production" >&2 || true
+          exit 1
+
+      - name: Deployment summary
+        run: echo "Production deployed from ${{ steps.revision.outputs.sha }}"

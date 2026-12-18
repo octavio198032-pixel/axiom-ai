@@ -37,7 +37,6 @@ Las verificaciones RLS y smoke todavía no tienen implementación real en este p
 - `services/sandbox/snapshot-branch-service.mjs`: snapshots y rollback en memoria.
 - `services/governance/credit-ledger-service.mjs`: libro de créditos en memoria.
 - `services/i18n/bilingual-copy.mjs`: textos ES/EN.
-- `routes/auth-team.routes.mjs`: controladores auxiliares de autenticación/equipo.
 - `db/schema.sql`: esquema PostgreSQL y políticas RLS.
 - `src/components/`: componentes React disponibles.
 - `test/platform-e2e.test.mjs`: pruebas de integración y seguridad.
@@ -67,7 +66,7 @@ npm run test:contract
 npm run test:e2e
 ```
 
-GitHub Actions inicia PostgreSQL 16, aplica `npm run db:migrate`, ejecuta todas las categorías y finalmente construye el frontend.
+GitHub Actions ejecuta dos jobs: `quality` (sin base de datos y sin claves LLM, para pruebas deterministas, `npm audit` y build) y `postgres-rls`, que levanta PostgreSQL 16, crea los roles `axiom_owner`/`axiom_app`, migra con el owner y ejecuta toda la suite con el rol de aplicación no privilegiado (es el único que valida RLS de verdad). Estado actual: 98 tests (94 pasan y 4 se omiten sin base de datos; 98/98 con PostgreSQL y rol `axiom_app`).
 
 En otra terminal puedes iniciar el frontend:
 
@@ -112,6 +111,18 @@ Copia `.env.example` a `.env` y configura los valores en tu entorno. No subas se
 - `GET /api/notifications` y `POST /api/notifications/read-all` (alertas operativas)
 - `GET /api/audit-log` (auditoría para owner/admin)
 - `GET /api/onboarding` (progreso del onboarding organizacional)
+- `POST /api/intelligence/scan` (mapa técnico del proyecto)
+- `POST /api/intelligence/impact` (impacto transitivo y checks recomendados)
+- `POST /api/verification/evaluate` (verificación independiente sin aprobaciones falsas)
+- `GET|POST /api/memory` (memoria técnica por organización/proyecto)
+- `GET /api/ai/scorecard` y `POST /api/ai/scorecard/events` (ranking por resultados reales)
+- `POST /api/capabilities/propose` y `POST /api/capabilities/:id/approve` (descubrimiento controlado de capacidades)
+- `POST /api/agent-factory/teams` (equipo dinámico con permisos mínimos)
+- `GET /api/engine/capabilities` (catálogo y política de activación)
+- `POST /api/engine/plan` (plan autenticado con capability plan)
+- `GET /api/engine/tasks/:id` (estado y sandbox de una tarea)
+- `POST /api/engine/tasks/:id/generate` (scaffold seguro)
+- `POST /api/engine/tasks/:id/verify` (preflight estático con manifiesto SHA-256)
 
 ### Descubrimiento controlado de modelos y habilidades
 
@@ -206,11 +217,23 @@ El dashboard también incluye vistas de proyectos, alertas, onboarding y presupu
 
 ## Persistencia PostgreSQL
 
-La aplicación puede usar PostgreSQL cuando se define `DATABASE_URL`. El esquema inicial es idempotente y habilita RLS para los recursos organizacionales. Para aplicarlo:
+La aplicación usa PostgreSQL cuando se define `DATABASE_URL`. El esquema es idempotente y habilita RLS (`FORCE ROW LEVEL SECURITY`) para los recursos organizacionales. Hay dos roles:
+
+- `axiom_owner`: dueño del esquema; ejecuta las migraciones. No es superusuario.
+- `axiom_app`: rol de la aplicación; solo DML. **Nunca uses el superusuario `postgres` como `DATABASE_URL` de la app ni del CI: con superusuario RLS no se aplica.**
 
 ```bash
-DATABASE_URL=postgres://usuario:password@localhost:5432/axiom npm run db:migrate
+# 1) Roles (una vez por clúster, como superusuario)
+psql -d axiom -v owner_password="$OWNER_PW" -v app_password="$APP_PW" -f db/roles.sql
+# 2) Migración con el owner
+DATABASE_URL=postgres://axiom_owner:$OWNER_PW@localhost:5432/axiom npm run db:migrate
+# 3) Privilegios mínimos del rol de la app
+psql -d axiom -f db/grants.sql
+# 4) Ejecutar la aplicación/tests con el rol app
+DATABASE_URL=postgres://axiom_app:$APP_PW@localhost:5432/axiom npm start
 ```
+
+Para tests deterministas desactiva claves de proveedores (`env -u OPENAI_API_KEY -u OPENAI_API_BASE ... npm test`): con claves presentes, los tests hacen llamadas reales.
 
 La ausencia de `DATABASE_URL` mantiene el modo de prototipo en memoria; no se intenta abrir una conexión accidentalmente.
 
@@ -226,13 +249,18 @@ HEALTHCHECK_URL=http://127.0.0.1:3000 npm run healthcheck
 
 ## Límites y próximos pasos obligatorios
 
-1. Persistir usuarios, organizaciones, proyectos, propuestas, snapshots y créditos en PostgreSQL.
-2. Aplicar y probar RLS con usuarios reales de base de datos; el campo `rlsVerified` permanece `false` hasta completar esa verificación.
-3. Reemplazar el análisis AST basado en expresiones regulares por un parser real por lenguaje.
-4. Añadir ejecución de tests en contenedores aislados, con límites de CPU, memoria, tiempo y red.
-5. Implementar almacenamiento real de snapshots y rollback verificable.
-6. Integrar GitHub App/OAuth, creación real de ramas y Pull Requests.
-7. Implementar rate limiting, recuperación de contraseña, MFA, revocación de sesiones y auditoría verificable.
+El diagnóstico completo, con evidencias y prioridades P0/P1/P2, está en [`docs/AUDITORIA_TECNICA.md`](docs/AUDITORIA_TECNICA.md).
+
+1. Persistir en PostgreSQL las tareas del Engine, propuestas, snapshots y participantes (hoy en memoria).
+2. Outbox, leases, DLQ y worker del Event Engine (no existen en ninguna rama).
+3. Eliminar la ejecución simulada de agentes en producción y hacer que el validator sin checks devuelva `INCONCLUSIVE`.
+4. Runner de sandbox real con límites de CPU, memoria, tiempo y red.
+5. Presupuesto acumulado mensual/diario antes de llamar al LLM.
+6. Reemplazar el análisis AST basado en expresiones regulares por un parser real por lenguaje.
+7. Recuperación de contraseña, MFA, RLS en `users`/`organizations` y lock de workflows concurrentes.
+8. Sincronizar `spec/openapi.yaml` (describe 15 rutas; el servidor expone 29 prefijos `/api`) y `docs/INFORME_MEJORAS.md`.
+
+Ya resueltos en esta rama: rate limiting, revocación de sesión (logout), auditoría persistida append-only, aislamiento de snapshots por organización, registro sin `orgId` externo, bloqueo de membresías cross-org, SAST reparado.
 8. Aplicar pruebas de autorización por organización y proyecto a cada endpoint.
 9. Implementar un frontend compilable y servido mediante un pipeline de build (este ZIP contiene componentes React, no una aplicación frontend empaquetada).
 10. Configurar CI/CD, observabilidad, backups y revisión de seguridad antes de producción.
@@ -270,3 +298,31 @@ El panel **Agentes / Agent Control** incluye acciones operativas adicionales:
 - **Exportar**: descarga el estado visible del workflow como `axiom-workflow-<id>.json`, incluyendo tareas, estados, auditoría, validaciones, reparaciones, artefactos y costo registrado.
 
 Estas acciones no permiten saltar las políticas del backend: autenticación, RBAC, límites de costo, validación independiente y controles de aprobación continúan aplicándose en los endpoints protegidos.
+
+## AXIOM Engine — fase 1
+
+Esta entrega añade un motor determinista de planificación (`services/engine/`), un catálogo de habilidades, generación de scaffold web, un límite de sandbox que no ejecuta código por defecto y un router opcional para proveedores LLM compatibles con OpenAI. Las tablas `engine_tasks`, `engine_task_events` y `generated_artifacts` se agregan de forma idempotente con RLS forzada.
+
+El Engine se incorpora como capa segura y aditiva sobre la arquitectura persistente existente. La ejecución de código, los builds, el preview HMR y el despliegue siguen deshabilitados hasta integrar un runner aislado y auditado.
+
+## Diferenciadores de AXIOM Intelligence
+
+AXIOM no se limita a generar código desde un prompt. El núcleo de inteligencia ahora puede construir un mapa técnico, detectar tecnologías y archivos de prueba, calcular el impacto transitivo de un cambio y recomendar validaciones. La capa de verificación independiente separa el código generado de la evidencia: nunca aprueba una entrega sin build, pruebas y seguridad ejecutados por un runner confiable. La memoria técnica conserva decisiones y soluciones por proyecto, y el scorecard compara modelos por resultados observados en vez de basarse únicamente en marketing del proveedor.
+
+El **Capability Manager** propone habilidades según el proyecto y la instrucción, pero mantiene separadas detección, aprobación y permisos. La **Dynamic Agent Factory** forma equipos temporales, evita duplicar roles, añade un tester independiente y desactiva red y producción por defecto.
+
+
+## Fase 3: ejecución aislada
+
+AXIOM incorpora un `SandboxAdapter` cerrado por defecto. Solo puede ejecutar una tarea que haya pasado `preflight` y únicamente cuando el host configura una imagen Docker local confiable mediante `AXIOM_DOCKER_IMAGE`. El runner aplica red deshabilitada, filesystem raíz de solo lectura, usuario no root, capacidades Linux eliminadas, límites de recursos, timeout, instalación offline y limpieza del workspace.
+
+El endpoint autenticado `POST /api/engine/tasks/:id/execute` registra evidencia y transiciona la tarea por `preflight_passed -> running -> execution_passed` o `execution_failed`. La ejecución permanece deshabilitada si no existe runner; no se debe interpretar un scaffold ni un preflight como un build ejecutado. Consulta `docs/PHASE3_EXECUTION_ENGINE.md` para la configuración y las limitaciones verificadas.
+
+## Fase 4 — Preview seguro y reparación
+
+La Fase 4 añade `GET /api/engine/tasks/:id/preview` para una representación HTML estática con CSP restrictiva, sin JavaScript ni ejecución del proyecto, y `POST /api/engine/tasks/:id/repair-plan` para proponer acciones deterministas a partir de hallazgos de preflight o ejecución. El plan no modifica archivos ni simula una conexión LLM; consulta `docs/PHASE4_PREVIEW_REPAIR.md` para límites y pendientes.
+
+
+## Fase 5 — Generación multiagente conectada a LLM
+
+La Fase 5 incorpora un gateway OpenAI-compatible y un pipeline de generación con allowlist de rutas, límites de tamaño, manifiestos JSON, hashes SHA-256 y propuestas de reparación bajo aprobación humana. Las rutas `POST /api/engine/tasks/:id/generate-ai` y `POST /api/engine/tasks/:id/repair-ai` no ejecutan código ni aplican parches automáticamente; requieren configurar el LLM en el backend y validar después con preflight/runner. Consulta `docs/PHASE5_MULTIAGENT_GENERATION.md`.

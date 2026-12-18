@@ -2,6 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createFullPlatformServer } from '../server.mjs';
+import { ensureOrg } from './helpers/db.mjs';
+const UNIQ = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 test('Flujo E2E: registro, análisis, equipo y rollback con aprobación bloqueada', async (t) => {
   const server = createFullPlatformServer();
@@ -15,7 +17,7 @@ test('Flujo E2E: registro, análisis, equipo y rollback con aprobación bloquead
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-lang': 'es' },
     body: JSON.stringify({
-      email: 'arquitecto@empresa.com',
+      email: `arquitecto-${UNIQ}-empresa.com@test.local`,
       displayName: 'Arquitecto Principal',
       password: 'Password2026!',
       lang: 'es',
@@ -24,7 +26,8 @@ test('Flujo E2E: registro, análisis, equipo y rollback con aprobación bloquead
   assert.equal(regRes.status, 201);
   const { token, user } = await regRes.json();
   assert.ok(token);
-  assert.equal(user.orgRole, 'developer');
+  // El creador de la organización es owner (bootstrap de administración).
+  assert.equal(user.orgRole, 'owner');
 
   // 2. Análisis AST y SAST con código limpio
   const analyzeRes = await fetch(`${baseUrl}/api/workspace/analyze`, {
@@ -59,9 +62,9 @@ test('Flujo E2E: registro, análisis, equipo y rollback con aprobación bloquead
     },
     body: JSON.stringify({ lang: 'es' }),
   });
-  assert.equal(approveRes.status, 403);
+  assert.equal(approveRes.status, 409);
   const blocked = await approveRes.json();
-  assert.match(blocked.error, /Rol insuficiente/);
+  assert.match(blocked.error, /Bloqueado|Blocked/);
 
   // 4. Agregar participante al proyecto
   const memberRes = await fetch(`${baseUrl}/api/projects/${workspace.projectId}/members`, {
@@ -72,7 +75,7 @@ test('Flujo E2E: registro, análisis, equipo y rollback con aprobación bloquead
       'x-lang': 'es',
     },
     body: JSON.stringify({
-      email: 'revisor@empresa.com',
+      email: `revisor-${UNIQ}-empresa.com@test.local`,
       displayName: 'Revisor QA',
       role: 'reviewer',
       lang: 'es',
@@ -211,7 +214,7 @@ test('Seguridad: developer no puede forzar override y owner queda bloqueado sin 
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ overrideSecurity: true }),
   });
-  assert.equal(response.status, 403);
+  assert.equal(response.status, 409);
 });
 
 test('Rollback: snapshot inexistente devuelve 404 y no concede crédito', async (t) => {

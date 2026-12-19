@@ -311,6 +311,31 @@ export class AuthTeamService {
     }
   }
 
+  async getActiveMembership({ userId, orgId, email }) {
+    if (!userId || !orgId) return null;
+    if (!this.pool) {
+      const user = this.usersById.get(userId);
+      return user?.orgId === orgId
+        ? { userId: user.id, orgId: user.orgId, orgRole: user.orgRole }
+        : null;
+    }
+
+    const client = await this.pool.connect();
+    try {
+      const { rows } = await client.query(
+        `SELECT id AS user_id, org_id, org_role
+           FROM auth_lookup_user_by_email($1)
+          WHERE id = $2 AND org_id = $3
+          LIMIT 1`,
+        [email, userId, orgId],
+      );
+      const row = rows[0];
+      return row ? { userId: row.user_id, orgId: row.org_id, orgRole: row.org_role } : null;
+    } finally {
+      client.release();
+    }
+  }
+
   async addProjectParticipant({
     orgId,
     projectId,

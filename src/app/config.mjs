@@ -15,14 +15,15 @@ export function loadConfig(env = process.env) {
   }
 
   const nodeEnv = env.NODE_ENV ?? 'development';
-  // Secreto de desarrollo SOLO fuera de producción. Producción y staging exigen uno propio.
+  // El secreto de desarrollo solo está permitido en desarrollo local y pruebas.
   const developmentSecret = 'dev-session-secret-2026';
-  const sessionSecret = env.SESSION_SECRET ?? (nodeEnv === 'production' ? null : developmentSecret);
+  const requiresExplicitSecret = ['production', 'staging', 'preview'].includes(nodeEnv);
+  const sessionSecret = env.SESSION_SECRET ?? (requiresExplicitSecret ? null : developmentSecret);
   if (sessionSecret === null) {
-    throw new Error('SESSION_SECRET es obligatorio cuando NODE_ENV=production.');
+    throw new Error(`SESSION_SECRET es obligatorio cuando NODE_ENV=${nodeEnv}.`);
   }
-  if (nodeEnv === 'production' && sessionSecret.length < MIN_SESSION_SECRET_LENGTH) {
-    throw new Error('En producción SESSION_SECRET debe existir y tener al menos 32 caracteres.');
+  if (requiresExplicitSecret && sessionSecret.length < MIN_SESSION_SECRET_LENGTH) {
+    throw new Error(`En ${nodeEnv} SESSION_SECRET debe existir y tener al menos 32 caracteres.`);
   }
 
   return Object.freeze({

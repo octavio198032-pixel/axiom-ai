@@ -446,6 +446,16 @@ export function createFullPlatformServer({
           if (durableRevoked) claims = null;
         }
       }
+      if (claims && typeof authTeamService.getActiveMembership === 'function') {
+        try {
+          const membership = await authTeamService.getActiveMembership({ userId: claims.userId, orgId: claims.orgId, email: claims.email });
+          if (!membership) claims = null;
+          else claims = { ...claims, orgRole: membership.orgRole };
+        } catch (error) {
+          error.statusCode = 503;
+          throw error;
+        }
+      }
       if (token && !claims) {
         return sendJson(res, 401, {
           error: activeLang === 'en' ? 'Invalid or expired session token' : 'Token de sesión inválido o expirado',

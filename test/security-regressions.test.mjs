@@ -150,7 +150,26 @@ test('GenerationPipeline rechaza scripts y dependencias inseguras en package.jso
 test('Config: en producción SESSION_SECRET es obligatorio', () => {
   assert.throws(() => loadConfig({ NODE_ENV: 'production' }), /SESSION_SECRET/);
   assert.throws(() => loadConfig({ NODE_ENV: 'production', SESSION_SECRET: 'short' }), /32/);
+  assert.throws(() => loadConfig({ NODE_ENV: 'staging' }), /SESSION_SECRET/);
+  assert.throws(() => loadConfig({ NODE_ENV: 'staging', SESSION_SECRET: 'short' }), /32/);
   assert.ok(loadConfig({ NODE_ENV: 'development' }).sessionSecret);
+});
+
+test('sesión: un cambio de rol durable se aplica antes de autorizar la siguiente solicitud', async () => {
+  const authTeamService = new AuthTeamService({ sessionSecret: SECRET, seedUsers: [{
+    email: `role-change-${UNIQ}@test.local`,
+    password: 'RoleChangePassword2026!',
+    orgId: crypto.randomUUID(),
+    orgRole: 'admin',
+  }] });
+  const user = [...authTeamService.usersById.values()][0];
+  const ctx = await startServer({ authTeamService });
+  try {
+    const token = await login(ctx.api, user.email, 'RoleChangePassword2026!');
+    assert.equal((await ctx.api('PUT', '/api/ai/budget', { token, body: { monthlyBudgetUsd: 10 } })).status, 200);
+    user.orgRole = 'viewer';
+    assert.equal((await ctx.api('PUT', '/api/ai/budget', { token, body: { monthlyBudgetUsd: 20 } })).status, 403);
+  } finally { await ctx.close(); }
 });
 
 test('body inválido: JSON malformado devuelve 400 (no 500)', async () => {

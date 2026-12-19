@@ -115,23 +115,24 @@ test('Seguridad: rechaza acceso sin token a rutas protegidas', async (t) => {
 });
 
 test('Seguridad: no permite que un token de viewer analice código', async (t) => {
-  const { AuthTeamService, signSessionToken } = await import('../services/auth/auth-team-service.mjs');
-  const crypto = await import('node:crypto');
+  const { AuthTeamService } = await import('../services/auth/auth-team-service.mjs');
   const secret = 'test-session-secret-which-is-long-enough';
-  const authTeamService = new AuthTeamService({ sessionSecret: secret });
-  const server = createFullPlatformServer({ authTeamService });
+  const viewerEmail = `viewer-${Date.now()}@test.local`;
+  const authTeamService = new AuthTeamService({ sessionSecret: secret, seedUsers: [{
+    email: viewerEmail,
+    password: 'ViewerPassword2026!',
+    orgId: 'viewer-org',
+    orgRole: 'viewer',
+  }] });
+  const server = createFullPlatformServer({ authTeamService, sessionSecret: secret });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   t.after(() => server.close());
 
-  // El servidor de prueba valida los tokens firmados con el secreto de entorno.
-  // Este test usa el secreto de entorno explícito para mantener la prueba determinista.
-  const token = signSessionToken({
-    userId: crypto.randomUUID(),
-    orgId: crypto.randomUUID(),
-    orgRole: 'viewer',
-    exp: Date.now() + 60_000,
-  }, process.env.SESSION_SECRET ?? 'dev-session-secret-2026');
+  const token = (await authTeamService.login({
+    email: viewerEmail,
+    password: 'ViewerPassword2026!',
+  })).token;
 
   const res = await fetch(`http://127.0.0.1:${port}/api/workspace/analyze`, {
     method: 'POST',
